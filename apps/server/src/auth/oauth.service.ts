@@ -210,6 +210,7 @@ export class OAuthService implements OnModuleInit, OnModuleDestroy {
       await this.prisma.$transaction([
         this.prisma.oAuthRequest.deleteMany({ where: { expiresAt: { lt: now } } }),
         this.prisma.refreshToken.deleteMany({ where: { expiresAt: { lt: now } } }),
+        this.prisma.adminSession.deleteMany({ where: { expiresAt: { lt: now } } }),
         this.prisma.oAuthClient.deleteMany({
           where: {
             createdAt: { lt: orphanCutoff },

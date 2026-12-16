@@ -118,8 +118,9 @@ async function setUser(io: CliIo, args: string[]): Promise<void> {
           where: { userId: existing.id, revokedAt: null },
           data: { revokedAt: new Date() },
         });
+        await tx.adminSession.deleteMany({ where: { userId: existing.id } });
       });
-      io.stdout.write(`Updated password for ${username}; all grants revoked\n`);
+      io.stdout.write(`Updated password for ${username}; all grants revoked and admin sessions cleared\n`);
     } else {
       await db.user.create({ data: { username, passwordHash } });
       io.stdout.write(`Created user ${username}\n`);

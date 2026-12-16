@@ -54,8 +54,22 @@ model User {
   totpEnabled  Boolean        @default(false)
   createdAt    DateTime       @default(now())
   updatedAt    DateTime       @updatedAt
-  grants       OAuthGrant[]
-  requests     OAuthRequest[]
+  grants        OAuthGrant[]
+  requests      OAuthRequest[]
+  adminSessions AdminSession[]
+}
+
+/// Browser sessions for the Admin Dashboard (/api/admin/*). Stores only sha256(token); never shares JWT_SECRET.
+model AdminSession {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String   @unique // sha256
+  expiresAt DateTime // 12 hours
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
 }
 
 /// DCR clients. A client must outlive every refresh token it holds, so it has no expiry.
