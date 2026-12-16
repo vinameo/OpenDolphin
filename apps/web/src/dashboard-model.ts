@@ -287,9 +287,15 @@ export function overviewPath(project: string, includeFinished: boolean): string 
 export function formatDuration(ms: number): string {
   const seconds = Math.max(0, Math.floor(ms / 1000));
   if (seconds < 60) return `${seconds} giây`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 24 * 60) return `${minutes} phút`;
-  return `${Math.floor(minutes / (24 * 60))} ngày`;
+  const totalMinutes = Math.floor(seconds / 60);
+  if (totalMinutes < 24 * 60) {
+    const hours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+    if (hours === 0) return `${minutes} phút`;
+    if (minutes === 0) return `${hours} giờ`;
+    return `${hours} giờ ${minutes} phút`;
+  }
+  return `${Math.floor(totalMinutes / (24 * 60))} ngày`;
 }
 
 export function elapsedLabel(iso: string, serverTime: string): string {
@@ -615,7 +621,7 @@ export function activityLabel(activity: Activity): string {
     case 'WAITING':
       return 'Đang trực chờ lượt';
     case 'IDLE':
-      return 'Nghỉ / Đã đóng cửa sổ';
+      return 'Nghỉ';
   }
 }
 
@@ -624,7 +630,6 @@ export function activityLabel(activity: Activity): string {
 export interface AlertContent {
   title: string;
   message: string;
-  action: string;
 }
 
 function waitingRole(session: SessionView): string {
@@ -635,22 +640,20 @@ export function alertContent(alert: AlertView, stopRuleRounds: number): AlertCon
   const session = alert.session;
   switch (alert.kind) {
     case 'CHANGE_BLOCKED': {
-      const reason = session.blockReason ? `: ${session.blockReason.text}` : '';
+      const reason = session.blockReason ? `: ${oneLine(session.blockReason.text)}` : '';
       const resume =
         session.resumeState === null
           ? ''
-          : ` Trạng thái quay lại: ${stateLabel(session.resumeState)}.`;
+          : `; trạng thái quay lại: ${stateLabel(session.resumeState)}`;
       return {
         title: 'Change bị kẹt',
-        message: `Change bị chặn${reason}.${resume}`,
-        action: 'Kiểm tra Git rồi bấm "Cho chạy tiếp" hoặc "Hủy change".',
+        message: `Change bị chặn${reason}${resume}; kiểm tra Git rồi Cho chạy tiếp hoặc Hủy change.`,
       };
     }
     case 'LEASE_EXPIRED':
       return {
         title: 'Lease quá hạn',
         message: 'Phiên giữ việc đã quá hạn lease mà chưa bàn giao.',
-        action: 'Bấm "Gỡ lease" để trả change về hàng chờ.',
       };
     case 'OWNER_ACTION_REQUIRED': {
       const step =
@@ -662,29 +665,25 @@ export function alertContent(alert: AlertView, stopRuleRounds: number): AlertCon
       return {
         title: 'Cần Owner xử lý',
         message: `Đang chờ Owner ${step}.`,
-        action: 'Mở chi tiết change để xem hướng dẫn.',
       };
     }
     case 'HOLDER_STALE': {
       if (alert.reason === 'GRANT_REVOKED') {
         return {
-          title: 'Cửa sổ giữ việc không còn quyền kết nối',
-          message: 'Cửa sổ đang giữ việc không còn quyền kết nối.',
-          action: 'Bấm "Gỡ lease" để trả change về hàng chờ.',
+          title: 'Cửa sổ mất quyền kết nối',
+          message: 'Cửa sổ giữ việc không còn quyền kết nối.',
         };
       }
       const hostname = session.holder ? session.holder.hostname : 'không rõ';
       return {
         title: 'Cửa sổ giữ việc im lặng',
-        message: `Cửa sổ giữ việc trên máy ${hostname} đã im lặng quá 30 phút không gọi tool hay heartbeat (có thể đang chạy việc dài, đứng chờ hỏi quyền hoặc đã đóng).`,
-        action: 'Kiểm tra cửa sổ trước, rồi mới bấm "Gỡ lease".',
+        message: `Cửa sổ trên máy ${hostname} đã im lặng quá 30 phút; kiểm tra cửa sổ trước khi gỡ lease.`,
       };
     }
     case 'HIGH_REJECT_STREAK':
       return {
         title: 'Bị trả lại nhiều vòng liên tiếp',
         message: `Đã bị Reviewer trả lại ${session.consecutiveRejects}/${stopRuleRounds} vòng liên tiếp — thêm 1 vòng trả lại nữa sẽ tự động bị khóa BLOCKED`,
-        action: '',
       };
     case 'QUEUE_UNATTENDED': {
       const role = waitingRole(session);
@@ -692,13 +691,11 @@ export function alertContent(alert: AlertView, stopRuleRounds: number): AlertCon
         return {
           title: 'Hàng chờ không có cửa sổ rảnh',
           message: `Các cửa sổ ${role} đang bận change khác — chờ họ xong, hoặc mở thêm cửa sổ.`,
-          action: '',
         };
       }
       return {
         title: 'Không có cửa sổ trực chờ',
         message: `Không có cửa sổ ${role} nào mở trực — cần mở cửa sổ Antigravity tương ứng.`,
-        action: '',
       };
     }
   }
@@ -706,4 +703,342 @@ export function alertContent(alert: AlertView, stopRuleRounds: number): AlertCon
 
 export function agentRoleLabel(role: AgentRole): string {
   return roleLabel(role);
+}
+
+// --- Dashboard layout helpers ---
+
+export function oneLine(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+export interface HeaderBadge {
+  tone: 'gray' | 'red' | 'yellow' | 'green';
+  label: string;
+}
+
+export function headerBadge(input: {
+  hasOverview: boolean;
+  offline: boolean;
+  criticalAlerts: number;
+  warningAlerts: number;
+}): HeaderBadge | null {
+  if (!input.hasOverview) return null;
+  if (input.offline) return { tone: 'gray', label: 'Mất kết nối' };
+  const total = input.criticalAlerts + input.warningAlerts;
+  if (total > 0) {
+    return {
+      tone: input.criticalAlerts > 0 ? 'red' : 'yellow',
+      label: `${total} cảnh báo`,
+    };
+  }
+  return { tone: 'green', label: 'Ổn định' };
+}
+
+export function isEmptySystem(
+  overview: Pick<Overview, 'projects' | 'agents' | 'sessions' | 'grants'>,
+): boolean {
+  return (
+    overview.projects.length === 0 &&
+    overview.agents.length === 0 &&
+    overview.sessions.length === 0 &&
+    overview.grants.length === 0
+  );
+}
+
+export interface CountTile {
+  key: string;
+  label: string;
+  value: number;
+  detail: string | null;
+}
+
+export function countTiles(counts: Overview['counts']): CountTile[] {
+  const total = counts.criticalAlerts + counts.warningAlerts;
+  return [
+    { key: 'active', label: 'Đang chạy', value: counts.activeSessions, detail: null },
+    { key: 'working', label: 'Agent bận', value: counts.workingAgents, detail: null },
+    { key: 'waiting', label: 'Trực chờ', value: counts.waitingAgents, detail: null },
+    { key: 'owner', label: 'Chờ bạn', value: counts.ownerPending, detail: null },
+    {
+      key: 'alerts',
+      label: 'Cảnh báo',
+      value: total,
+      detail:
+        total > 0 ? `${counts.criticalAlerts} nghiêm trọng · ${counts.warningAlerts} cảnh báo` : null,
+    },
+  ];
+}
+
+export type DashboardTab = 'change' | 'agent' | 'connections';
+
+export interface TabCount {
+  value: number;
+  plus: boolean;
+  label: string;
+}
+
+export function formatTabCount(value: number, plus: boolean): string {
+  return plus ? `${value}+` : String(value);
+}
+
+export function groupAgents(agents: readonly AgentView[]): {
+  active: AgentView[];
+  idle: AgentView[];
+} {
+  const active: AgentView[] = [];
+  const idle: AgentView[] = [];
+  for (const agent of agents) {
+    if (agent.activity === 'IDLE') idle.push(agent);
+    else active.push(agent);
+  }
+  return { active, idle };
+}
+
+export function groupGrants(grants: readonly GrantView[]): {
+  active: GrantView[];
+  revoked: GrantView[];
+} {
+  const active: GrantView[] = [];
+  const revoked: GrantView[] = [];
+  for (const grant of grants) {
+    if (grant.revokedAt === null) active.push(grant);
+    else revoked.push(grant);
+  }
+  return { active, revoked };
+}
+
+export function tabCounts(overview: Overview): Record<DashboardTab, TabCount> {
+  const agents = groupAgents(overview.agents);
+  const grants = groupGrants(overview.grants);
+  const hasIdle = agents.idle.length > 0;
+  const hasRevoked = grants.revoked.length > 0;
+  const agentPlus = overview.truncated.agents && !hasIdle;
+  const connectionPlus = overview.truncated.grants && !hasRevoked;
+  return {
+    change: {
+      value: overview.counts.activeSessions,
+      plus: false,
+      label: formatTabCount(overview.counts.activeSessions, false),
+    },
+    agent: {
+      value: agents.active.length,
+      plus: agentPlus,
+      label: formatTabCount(agents.active.length, agentPlus),
+    },
+    connections: {
+      value: grants.active.length,
+      plus: connectionPlus,
+      label: formatTabCount(grants.active.length, connectionPlus),
+    },
+  };
+}
+
+export interface SessionActions {
+  release: boolean;
+  resume: boolean;
+  drop: boolean;
+}
+
+export function availableSessionActions(
+  state: ChangeState,
+  resumeState: ChangeState | null,
+): SessionActions {
+  return {
+    release: isHoldingState(state),
+    resume:
+      state === 'BLOCKED' &&
+      resumeState !== null &&
+      resumeState !== 'BLOCKED' &&
+      resumeState !== 'DONE' &&
+      resumeState !== 'DROPPED',
+    drop: !isFinishedState(state),
+  };
+}
+
+export function releaseNeedsConfirm(
+  session: Pick<SessionView, 'leaseExpiresAt'>,
+  serverTime: string,
+  alertKind?: AlertKind | null,
+): boolean {
+  if (alertKind === 'HOLDER_STALE') return true;
+  return isLeaseActive(session, serverTime);
+}
+
+export function showRoundBadge(state: ChangeState, round: number): boolean {
+  return isFixLoopState(state) || round > 1;
+}
+
+export function turnText(state: ChangeState): string | null {
+  if (isFinishedState(state)) return null;
+  return stageFor(state).turnLabel;
+}
+
+export function sessionActorText(
+  session: Pick<SessionView, 'state' | 'holder'>,
+): string | null {
+  if (isFinishedState(session.state)) return null;
+  if (session.holder) {
+    return `${agentRoleLabel(session.holder.role)} · ${session.holder.hostname}`;
+  }
+  return turnText(session.state);
+}
+
+export function rowNote(
+  session: Pick<SessionView, 'blockReason' | 'progressNote'>,
+): Untrusted | null {
+  return session.blockReason ?? session.progressNote;
+}
+
+export function workspaceBase(workspace: string): string {
+  const trimmed = workspace.replace(/[\\/]+$/, '');
+  if (trimmed.length === 0) return workspace;
+  const parts = trimmed.split(/[\\/]/);
+  return parts[parts.length - 1] ?? trimmed;
+}
+
+export function shortSha(sha: string): string {
+  return sha.slice(0, 7);
+}
+
+export type StageTone = 'pending' | 'passed' | 'current' | 'fix' | 'blocked' | 'dropped';
+
+export interface StageSegment {
+  stage: number;
+  name: string;
+  fullName: string;
+  tone: StageTone;
+  ariaLabel: string;
+}
+
+export interface StageBarView {
+  segments: StageSegment[];
+  ariaLabel: string;
+}
+
+function shortStageName(fullName: string): string {
+  return fullName.replace(/^\d+\.\s*/, '');
+}
+
+export function stageBar(state: ChangeState, resumeState: ChangeState | null = null): StageBarView {
+  const info = stageFor(state);
+  let target: number | null = info.stage;
+  let blocked = false;
+  if (state === 'BLOCKED') {
+    target = null;
+    if (resumeState !== null && resumeState !== 'DROPPED') {
+      const resumeStage = stageFor(resumeState).stage;
+      if (resumeStage !== null) {
+        target = resumeStage;
+        blocked = true;
+      }
+    }
+  }
+  const segments: StageSegment[] = STAGE_NAMES.map((fullName, index) => {
+    const stage = index + 1;
+    const name = shortStageName(fullName);
+    let tone: StageTone = 'pending';
+    if (target !== null) {
+      if (stage < target) {
+        tone = 'passed';
+      } else if (stage === target) {
+        if (blocked) tone = 'blocked';
+        else if (info.branch === 'fix') tone = 'fix';
+        else if (info.branch === 'dropped') tone = 'dropped';
+        else tone = 'current';
+      }
+    }
+    const ariaLabel =
+      blocked && stage === target
+        ? `Bị chặn ở chặng ${stage}/5: ${name}`
+        : `Chặng ${stage}/5: ${name}`;
+    return { stage, name, fullName, tone, ariaLabel };
+  });
+  const targetName = target !== null ? shortStageName(STAGE_NAMES[target - 1] ?? '') : '';
+  const ariaLabel =
+    target === null
+      ? 'Chưa xác định chặng'
+      : blocked
+        ? `Bị chặn ở chặng ${target}/5: ${targetName}`
+        : `Chặng ${target}/5: ${targetName}`;
+  return { segments, ariaLabel };
+}
+
+export type AlertActionKind = 'release' | 'open';
+
+export function alertActionKind(kind: AlertKind): AlertActionKind {
+  return kind === 'LEASE_EXPIRED' || kind === 'HOLDER_STALE' ? 'release' : 'open';
+}
+
+export const EVENT_LABELS: Record<string, string> = {
+  SPEC_APPROVED: 'Spec đã duyệt',
+  READY_FOR_REVIEW: 'Bàn giao chờ duyệt',
+  CHANGES_REQUESTED: 'Reviewer yêu cầu sửa',
+  APPROVED: 'Reviewer đã duyệt',
+  MERGED_FOR_UAT: 'Đã merge để UAT',
+  OWNER_FEEDBACK: 'Owner góp ý cần sửa',
+  RELEASE_PR: 'Đã mở PR phát hành',
+  DONE: 'Hoàn tất',
+  ACQUIRED: 'Nhận việc',
+  LEASE_RELEASED: 'Nhả lease',
+  BLOCKED: 'Bị chặn',
+  RESUMED: 'Cho chạy tiếp',
+  DROPPED: 'Đã hủy',
+  SYNCED_FROM_GIT: 'Đồng bộ từ Git',
+  PROGRESS_NOTE: 'Cập nhật bước con',
+};
+
+export function eventLabel(event: string): string {
+  return EVENT_LABELS[event] ?? 'Sự kiện khác';
+}
+
+export function eventActorName(
+  agentId: string | null,
+  agents: readonly AgentView[],
+  holder: Pick<HolderView, 'agentId' | 'role' | 'hostname'> | null,
+): string {
+  if (agentId === null) return 'Admin / Hệ thống';
+  const agent = agents.find((item) => item.id === agentId);
+  if (agent) return `${agentRoleLabel(agent.role)} · ${agent.hostname}`;
+  if (holder && holder.agentId === agentId) {
+    return `${agentRoleLabel(holder.role)} · ${holder.hostname}`;
+  }
+  return 'Agent';
+}
+
+export const EVENT_PAGE_SIZE = 10;
+
+export function visibleEvents<T>(events: readonly T[], showAll: boolean): readonly T[] {
+  return showAll ? events : events.slice(0, EVENT_PAGE_SIZE);
+}
+
+export type EscapeTarget = 'dialog' | 'drawer' | null;
+
+export function escapeTarget(input: {
+  dialogOpen: boolean;
+  drawerOpen: boolean;
+  busy: boolean;
+  isComposing: boolean;
+}): EscapeTarget {
+  if (input.busy || input.isComposing) return null;
+  if (input.dialogOpen) return 'dialog';
+  if (input.drawerOpen) return 'drawer';
+  return null;
+}
+
+export type NoticeKind = 'success' | 'error';
+
+export interface NoticeState {
+  kind: NoticeKind;
+  text: string;
+}
+
+export const NOTICE_DISMISS_MS = 4000;
+
+export function noticeAutoDismissMs(kind: NoticeKind): number | null {
+  return kind === 'success' ? NOTICE_DISMISS_MS : null;
+}
+
+export function errorDestination(info: ActionError, dialogOpen: boolean): 'dialog' | 'notice' {
+  if (!dialogOpen || info.closeDialog) return 'notice';
+  return 'dialog';
 }
