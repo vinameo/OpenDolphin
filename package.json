@@ -9,6 +9,7 @@
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test && python3 -m unittest discover -s scripts/dolphin -p 'test_*.py'",
     "test:compose": "node --test tests/compose.test.mjs",
+    "simulate:change": "python3 scripts/simulate-change.py",
     "test:wait-60min": "python3 scripts/wait-60min.py"
   }
 }

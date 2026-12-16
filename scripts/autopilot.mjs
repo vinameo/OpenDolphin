@@ -115,6 +115,7 @@ function verify() {
     ['test', 'pnpm test'],
     ['build', 'pnpm build'],
     ['compose', 'pnpm test:compose'],
+    ['simulation', 'pnpm simulate:change'],
   ];
   const gateLog = path.join(tmp, 'gate.log');
   writeFileSync(gateLog, '');
