@@ -1,0 +1,13 @@
+{
+  "name": "opendolphin",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.4.2",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "test:compose": "node --test tests/compose.test.mjs"
+  }
+}

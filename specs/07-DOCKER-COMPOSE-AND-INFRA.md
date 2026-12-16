@@ -85,6 +85,13 @@ map $http_x_forwarded_proto $proxy_proto {
     ""      $scheme;
 }
 
+# "resolve": find the server again when its container is recreated with another address
+upstream dolphin {
+    zone dolphin 64k;
+    resolver 127.0.0.11 valid=5s;
+    server server:3000 resolve;
+}
+
 server {
     listen 80;
     server_name _;
@@ -96,9 +103,9 @@ server {
     proxy_set_header X-Forwarded-Proto $proxy_proto;
 
     # Không request nào dài quá 50 giây (/api/turn), dưới mức mặc định 60 giây của Nginx
-    location ~ ^/(worker|reviewer)/mcp$ { proxy_pass http://server:3000; }
-    location ~ ^/(\.well-known|oauth|api)/ { proxy_pass http://server:3000; }
-    location = /healthz { proxy_pass http://server:3000; }
+    location ~ ^/(worker|reviewer)/mcp$ { proxy_pass http://dolphin; }
+    location ~ ^/(\.well-known|oauth|api)/ { proxy_pass http://dolphin; }
+    location = /healthz { proxy_pass http://dolphin; }
 
     # Trang web: /connect/login, /connect/consent
     location / {
@@ -120,9 +127,11 @@ CMD ["sh", "-c", "npx prisma migrate deploy && exec node dist/main.js"]
 
 `exec` để Node nhận `SIGTERM`: server trả `WAIT` cho mọi request `/api/turn` đang giữ rồi mới thoát. `dolphin.py wait` tự kết nối lại.
 
+Nginx phải có `resolve` ở `upstream`: không có thì Nginx nhớ mãi địa chỉ cũ, và trả 502 khi container server được tạo lại với địa chỉ khác.
+
 **`apps/web`:** build bằng Node, chạy bằng `nginx:stable-alpine`.
 
-`.dockerignore`: `node_modules`, `dist`, `.git`, `.env*`, `specs`.
+`.dockerignore`: `node_modules`, `dist`, file SQLite, `.git`, `.env*`, `specs`, `tests`, `.scratch`, `.claude`.
 
 ## 5. Chạy lần đầu
 
