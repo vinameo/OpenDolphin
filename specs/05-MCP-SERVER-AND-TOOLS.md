@@ -36,6 +36,7 @@ Không dùng global prefix. REST đặt dưới `/api` ngay trong controller. Se
 | `STALE_ROUND` | Round cũ hơn round hiện tại |
 | `UNKNOWN_AGENT` | Gọi lại `dolphin_register` |
 | `PROJECT_NOT_ALLOWED` | `PROJECT_POLICY=STRICT` và project chưa được thêm |
+| `INVALID_ARGUMENT` | Tham số không hợp lệ |
 
 ## 3. Các tool
 

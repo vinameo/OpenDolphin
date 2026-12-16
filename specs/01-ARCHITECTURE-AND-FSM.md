@@ -106,6 +106,11 @@ Mọi cặp không có trong bảng đều bị từ chối với `INVALID_TRANS
 | `MERGED_FOR_UAT` | `IN_UAT` |
 | Các sự kiện còn lại | Trạng thái cùng tên |
 
+**Bổ sung khi làm ticket 09:**
+
+- Đang làm mà chưa push gì thì git vẫn nói sự kiện cũ. Đó **không** phải lệch: `BUILDING` khớp `SPEC_APPROVED`; `REVIEWING` khớp `READY_FOR_REVIEW`; `FIXING` khớp `CHANGES_REQUESTED` và `OWNER_FEEDBACK`, khi cùng round. Nếu không có quy tắc này, mở lại cửa sổ giữa round sẽ bị dừng vì `drift`.
+- Chính mình đang giữ và git đã đi trước (đã push nhưng chưa kịp bàn giao): cập nhật theo git như khi không ai giữ.
+
 ## 6. Lease
 
 - Thời hạn `LEASE_MINUTES=120`. Trong 41 khoảng chờ đo được ở SoHocVu, 17 khoảng dài hơn 30 phút, nên lease 30 phút là quá ngắn. Các khoảng này gồm cả lúc máy nghỉ nên chỉ là cận trên.

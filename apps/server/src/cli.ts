@@ -217,6 +217,44 @@ async function revokeGrant(io: CliIo, args: string[]): Promise<void> {
   }
 }
 
+async function listSessions(io: CliIo, args: string[]): Promise<void> {
+  let projectSlug: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const flag = args[i];
+    const value = args[i + 1];
+    if (flag === '--project' && value && !value.startsWith('--')) {
+      projectSlug = value;
+      i++;
+    } else {
+      throw new CliError('Usage: session:list [--project <slug>]');
+    }
+  }
+
+  const db = createPrismaClient(parseDatabaseUrl(io.env));
+  try {
+    const sessions = await db.changeSession.findMany({
+      where: {
+        state: { notIn: ['DONE', 'DROPPED'] },
+        ...(projectSlug ? { project: { slug: projectSlug } } : {}),
+      },
+      include: { project: true, holder: true },
+      orderBy: [{ readyAt: 'asc' }, { id: 'asc' }],
+    });
+    for (const session of sessions) {
+      const holder = session.holder
+        ? `${session.holder.id} ${session.holder.hostname} ${session.holder.workspace}`
+        : '-';
+      const lastSeen = session.holder ? session.holder.lastSeenAt.toISOString() : '-';
+      const lease = session.leaseExpiresAt ? session.leaseExpiresAt.toISOString() : '-';
+      io.stdout.write(
+        `${session.project.slug}\t${session.changeName}\t${session.state}\tround=${session.round}\tholder=${holder}\tlastSeen=${lastSeen}\tlease=${lease}\n`,
+      );
+    }
+  } finally {
+    await db.$disconnect();
+  }
+}
+
 async function backup(io: CliIo): Promise<void> {
   const destination = backupDatabase(parseDatabaseUrl(io.env));
   io.stdout.write(`Backup written to ${destination}\n`);
@@ -233,6 +271,7 @@ export async function runCli(argv: string[], io: Partial<CliIo> = {}): Promise<n
   try {
     if (command === 'user:set') await setUser(resolved, args);
     else if (command === 'project:add') await addProject(resolved, args);
+    else if (command === 'session:list') await listSessions(resolved, args);
     else if (command === 'grant:list') await listGrants(resolved, args);
     else if (command === 'grant:revoke') await revokeGrant(resolved, args);
     else if (command === 'db:backup') {
@@ -240,7 +279,7 @@ export async function runCli(argv: string[], io: Partial<CliIo> = {}): Promise<n
       await backup(resolved);
     } else {
       throw new CliError(
-        'Usage: cli.js <user:set <username> | project:add <repo-url> --base <branch> --merge <branch> | grant:list | grant:revoke <grant-id> | db:backup>',
+        'Usage: cli.js <user:set <username> | project:add <repo-url> --base <branch> --merge <branch> | session:list [--project <slug>] | grant:list | grant:revoke <grant-id> | db:backup>',
       );
     }
     return 0;

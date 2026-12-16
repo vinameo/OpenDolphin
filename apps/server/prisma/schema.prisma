@@ -129,6 +129,7 @@ model Project {
   createdAt      DateTime        @default(now())
   updatedAt      DateTime        @updatedAt
   sessions       ChangeSession[]
+  agents         AgentInstance[]
 }
 
 /// One Antigravity window = one checkout. Holds leases; several may share one grant.
@@ -136,6 +137,8 @@ model AgentInstance {
   id                  String          @id @default(cuid())
   grantId             String
   grant               OAuthGrant      @relation(fields: [grantId], references: [id], onDelete: Cascade)
+  projectId           String?
+  project             Project?        @relation(fields: [projectId], references: [id], onDelete: SetNull)
   hostname            String
   workspace           String // absolute path of the checkout
   lastSeenAt          DateTime        @default(now())
@@ -147,6 +150,7 @@ model AgentInstance {
   events              SessionEvent[]
 
   @@unique([grantId, hostname, workspace])
+  @@index([projectId])
 }
 
 model ChangeSession {

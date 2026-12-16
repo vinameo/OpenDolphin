@@ -108,6 +108,7 @@ Sau khi commit mới gọi `ChangeEventBus.publish()` và gửi thông báo. N�
 | :--- | :--- |
 | `AgentInstance` giữ lease, không phải grant | Nhiều cửa sổ có thể chung một grant |
 | `AgentInstance.waitTicketHash` | Vé để script chờ tới lượt ([03 mục 3](03-WAIT.md#3-vé-chờ)) |
+| `AgentInstance.projectId` | Project mà cửa sổ đã đăng ký; `dolphin_status` chỉ liệt kê change của project này (ticket 09) |
 | `RefreshToken` là bảng riêng | Hai cửa sổ dùng chung file token có thể refresh cùng lúc |
 | `OAuthClient` không có hạn | Client phải sống lâu hơn refresh token của nó |
 | `OAuthRequest` | Lần đăng nhập đang dở và authorization code ([04 mục 3](04-AUTH-OAUTH21.md#3-lần-đăng-nhập-đang-dở)) |
