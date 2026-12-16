@@ -11,6 +11,12 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import type { GitState } from './git-state.js';
 import { stateFromGitEvent } from './git-state.js';
 import {
+  handoffChange,
+  type HandoffInput,
+  type HandoffOutcome,
+  type NextTurn,
+} from './handoff.js';
+import {
   acquireChange,
   fallbackReleaseState,
   HOLDING_STATES,
@@ -79,7 +85,7 @@ export function isUnfinishedState(state: ChangeState): boolean {
   return state !== 'DONE' && state !== 'DROPPED';
 }
 
-export type { AcquireOutcome };
+export type { AcquireOutcome, HandoffOutcome, NextTurn };
 export type HeartbeatOutcome =
   | { ok: true; leaseExpiresAt: Date }
   | { ok: false; code: 'LEASE_LOST' };
@@ -248,6 +254,14 @@ export class SessionService {
     reason?: string,
   ): Promise<ReleaseOutcome> {
     return releaseChangeSession(this.prisma, sessionId, actorAgentId, reason);
+  }
+
+  async handoff(
+    agent: AgentInstance,
+    role: AgentRole,
+    input: HandoffInput,
+  ): Promise<HandoffOutcome> {
+    return handoffChange(this.prisma, agent, role, input);
   }
 
   async syncFromGit(projectId: string, agentId: string, git: GitState): Promise<SyncResult> {

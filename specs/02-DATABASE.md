@@ -105,6 +105,8 @@ Luôn có `changeName`. Cùng cách khóa, theo bảng:
 4. Áp bảng chuyển trạng thái ở [01](01-ARCHITECTURE-AND-FSM.md#4-trạng-thái).
 5. Một transaction: `updateMany` có `version` (đổi `state`, `round`, `expectedSha`, `reportFile`, `summary`, xóa lease; đặt `readyAt` chỉ khi trạng thái đổi), rồi tạo `SessionEvent`. `count === 0` hoặc trùng `dedupeKey` (`P2002`): hủy transaction, quay lại bước 1.
 
+> Bổ sung khi làm ticket 11: code kiểm bảng chuyển trạng thái (bước 4) trước lease và round (bước 2, 3). Cặp ngoài bảng luôn trả `INVALID_TRANSITION` kèm trạng thái hiện tại, kể cả khi round cũ; chỉ khác ở mã lỗi nào được trả, không ghi gì thêm. Gửi lại cùng sự kiện phải cùng round hiện tại mới được coi là gửi lại (chỉ đổi `expectedSha`).
+
 Sau khi commit mới gọi `ChangeEventBus.publish()` và gửi thông báo. Nếu server chết ngay giữa hai bước, bên chờ vẫn tự thấy nhờ kiểm tra lại định kỳ.
 
 ## 4. Vài điểm của schema

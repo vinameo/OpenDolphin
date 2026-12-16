@@ -51,6 +51,11 @@ const controlSchema = z.object({
   reason: z.string().min(1).max(1000),
 });
 
+const handoffSchema = gitStateSchema.extend({
+  agentId: z.string().min(1),
+  summary: z.string().min(5).max(1000),
+});
+
 function acquirePayload(outcome: AcquireOutcome): Record<string, unknown> {
   if (!outcome.session) return { claimed: false };
   const session = outcome.session;
@@ -233,6 +238,46 @@ export class CommonToolsService {
       return toolError('LEASE_LOST', 'This agent no longer holds the change');
     }
     return { leaseExpiresAt: outcome.leaseExpiresAt.toISOString() };
+  }
+
+  @Tool({
+    name: 'dolphin_handoff',
+    description: 'Hand over the current change to the next role or the owner',
+    inputSchema: handoffSchema,
+  })
+  async handoff(
+    input: z.infer<typeof handoffSchema>,
+    ctx: McpContext,
+  ): Promise<Record<string, unknown> | CallToolResult> {
+    const grantId = grantIdFromContext(ctx);
+    const lookup = await this.agentContext.requireAgent(input.agentId, grantId);
+    if (!lookup.ok) return lookup.error;
+
+    const outcome = await this.sessions.handoff(lookup.agent, lookup.role, input);
+    if (!outcome.ok) {
+      if (outcome.code === 'INVALID_TRANSITION') {
+        return toolError(
+          'INVALID_TRANSITION',
+          `Event ${input.event} is not allowed from ${outcome.currentState ?? 'this state'}`,
+          outcome.currentState,
+        );
+      }
+      if (outcome.code === 'LEASE_LOST') {
+        return toolError('LEASE_LOST', 'This agent no longer holds the change');
+      }
+      if (outcome.code === 'STALE_ROUND') {
+        return toolError('STALE_ROUND', `Round ${input.round} is older than the current round`);
+      }
+      return toolError(
+        'INVALID_ARGUMENT',
+        outcome.message ?? `Change ${input.changeName} does not exist`,
+      );
+    }
+    return {
+      state: outcome.state,
+      round: outcome.round,
+      nextTurn: outcome.nextTurn,
+    };
   }
 
   @Tool({
