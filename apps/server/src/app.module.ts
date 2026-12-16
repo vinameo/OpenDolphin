@@ -1,9 +1,9 @@
 import { type DynamicModule, Module } from '@nestjs/common';
-import type { Env } from './config/env.js';
+import { ENV, type Env } from './config/env.js';
 import { HealthController } from './health/health.controller.js';
+import { PrismaService } from './prisma/prisma.service.js';
 
-/** Injection token of the validated environment. */
-export const ENV = Symbol('ENV');
+export { ENV };
 
 @Module({})
 export class AppModule {
@@ -12,8 +12,8 @@ export class AppModule {
       module: AppModule,
       global: true,
       controllers: [HealthController],
-      providers: [{ provide: ENV, useValue: env }],
-      exports: [ENV],
+      providers: [PrismaService, { provide: ENV, useValue: env }],
+      exports: [ENV, PrismaService],
     };
   }
 }

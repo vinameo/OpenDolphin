@@ -11,7 +11,9 @@ RUN pnpm --filter @opendolphin/server build \
 FROM node:24-alpine
 WORKDIR /app
 COPY --from=build /app ./
+COPY --from=build /repo/apps/server/prisma ./prisma
+COPY --from=build /repo/apps/server/prisma.config.ts ./prisma.config.ts
 # A new named volume takes over this owner
 RUN mkdir /data && chown node:node /data
 USER node
-CMD ["node", "dist/main.js"]
+CMD ["sh", "-c", "npx prisma migrate deploy && exec node dist/main.js"]

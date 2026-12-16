@@ -51,6 +51,29 @@ test('the server runs as node, owns /data and has no git', () => {
   compose('exec', '-T', 'server', 'sh', '-c', '! command -v git && ! command -v ssh');
 });
 
+test('a fresh named volume gets every table from the first migration', () => {
+  const script = `import Database from 'better-sqlite3';
+const db = new Database('/data/opendolphin.db', { readonly: true });
+console.log(JSON.stringify(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name)));`;
+  const tables = JSON.parse(compose('exec', '-T', 'server', 'node', '--input-type=module', '-e', script).trim());
+  for (const table of [
+    'User', 'OAuthClient', 'OAuthRequest', 'OAuthGrant', 'RefreshToken',
+    'Project', 'AgentInstance', 'ChangeSession', 'SessionEvent',
+  ]) {
+    assert.ok(tables.includes(table), `missing table ${table}`);
+  }
+});
+
+test('db:backup writes an openable file while the server runs', () => {
+  const output = compose('exec', '-T', 'server', 'node', 'dist/cli.js', 'db:backup');
+  const file = /\/data\/backup\/[^\s]+\.db/.exec(output)?.[0];
+  assert.ok(file, output);
+  const script = `import Database from 'better-sqlite3';
+const db = new Database(${JSON.stringify(file)}, { readonly: true });
+console.log(db.prepare("SELECT count(*) AS count FROM sqlite_master").get().count > 0 ? 'ok' : 'empty');`;
+  assert.equal(compose('exec', '-T', 'server', 'node', '--input-type=module', '-e', script).trim(), 'ok');
+});
+
 test('wrong configuration stops the server with a clear message', () => {
   const start = (extra) => spawnSync('docker', ['compose', 'run', '--rm', '--no-deps', '-T', 'server'],
     { cwd, env: { ...env, ...extra }, encoding: 'utf8', timeout: 60_000 });

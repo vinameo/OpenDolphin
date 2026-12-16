@@ -1,2 +1,7 @@
 packages:
   - apps/*
+allowBuilds:
+  better-sqlite3: true
+  prisma: true
+  "@prisma/engines": true
+  argon2: true

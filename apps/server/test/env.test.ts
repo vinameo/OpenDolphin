@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseEnv } from '../src/config/env.js';
+import { parseDatabaseUrl, parseEnv } from '../src/config/env.js';
 
 const valid = {
   PUBLIC_BASE_URL: 'http://localhost:8787',
@@ -60,4 +60,14 @@ describe('parseEnv', () => {
     'rejects %s=%s', (name, value) => {
       expect(() => parseEnv({ ...valid, [name]: value })).toThrow(name);
     });
+});
+
+describe('parseDatabaseUrl', () => {
+  it('only requires DATABASE_URL', () => {
+    expect(parseDatabaseUrl({ DATABASE_URL: 'file:/data/opendolphin.db' })).toBe('file:/data/opendolphin.db');
+  });
+
+  it.each([{}, { DATABASE_URL: 'postgres://localhost/db' }])('rejects %j naming DATABASE_URL', (source) => {
+    expect(() => parseDatabaseUrl(source)).toThrow('DATABASE_URL');
+  });
 });

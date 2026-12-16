@@ -25,10 +25,16 @@ const jwtSecret = z.string()
   .min(32, 'must have at least 32 characters (openssl rand -hex 32)')
   .refine((s) => !SAMPLE_SECRET.test(s) && new Set(s).size >= 8, 'looks like a sample value (openssl rand -hex 32)');
 
+const databaseUrl = z.string()
+  .startsWith('file:', 'must be a SQLite URL such as file:/data/opendolphin.db');
+
+/** Injection token of the validated environment. */
+export const ENV = Symbol('ENV');
+
 const envSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   PUBLIC_BASE_URL: publicBaseUrl,
-  DATABASE_URL: z.string().startsWith('file:', 'must be a SQLite URL such as file:/data/opendolphin.db'),
+  DATABASE_URL: databaseUrl,
   JWT_SECRET: jwtSecret,
   OAUTH_ALLOWED_REDIRECTS: z.string().default('https://antigravity.google/oauth-callback')
     .transform((s) => s.split(',').map((u) => u.trim()).filter(Boolean))
@@ -51,4 +57,12 @@ export function parseEnv(source: NodeJS.ProcessEnv): Env {
     return `  ${name}: ${source[name] ? issue.message : 'is required'}`;
   });
   throw new EnvError(`Invalid configuration:\n${[...new Set(lines)].join('\n')}`);
+}
+
+/** The CLI only needs the database URL, so it does not require server-only secrets. */
+export function parseDatabaseUrl(source: NodeJS.ProcessEnv): string {
+  const result = databaseUrl.safeParse(source.DATABASE_URL);
+  if (result.success) return result.data;
+  const reason = source.DATABASE_URL ? result.error.issues[0]?.message : 'is required';
+  throw new EnvError(`Invalid configuration:\n  DATABASE_URL: ${reason}`);
 }
