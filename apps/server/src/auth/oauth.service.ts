@@ -12,8 +12,15 @@ import { z } from 'zod';
 import { ENV, type Env } from '../config/env.js';
 import type { AgentRole } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import {
+  claimAuthorizationCode,
+  CodeExchangeError,
+  type ClaimableCodeRequest,
+  type CodeExchangeStore,
+} from './code-exchange.js';
 import { LoginThrottleService } from './login-throttle.service.js';
 import { isAllowedRedirectUri } from './redirect-uris.js';
+import { TokenService } from './token.service.js';
 
 const SIGN_IN_TTL_MS = 10 * 60 * 1000;
 const CODE_TTL_MS = 5 * 60 * 1000;
@@ -92,6 +99,16 @@ function requestExpired(): HttpException {
   return oauthError(410, 'request_expired', 'The sign-in request has expired');
 }
 
+function bodyString(body: unknown, name: string): string | undefined {
+  if (typeof body !== 'object' || body === null) return undefined;
+  const value = (body as Record<string, unknown>)[name];
+  return typeof value === 'string' ? value : undefined;
+}
+
+function invalidGrant(description = 'Invalid or expired authorization code'): HttpException {
+  return oauthError(400, 'invalid_grant', description);
+}
+
 function queryString(query: Record<string, unknown>, name: string): string | undefined {
   const value = query[name];
   if (value === undefined) return undefined;
@@ -109,6 +126,7 @@ export class OAuthService implements OnModuleInit, OnModuleDestroy {
     private readonly prisma: PrismaService,
     @Inject(ENV) private readonly env: Env,
     private readonly throttle: LoginThrottleService,
+    private readonly tokens: TokenService,
   ) {
     // Verifying a password against this keeps the response time the same for unknown usernames.
     this.dummyHash = argon2.hash(randomBytes(32).toString('hex'), { type: argon2.argon2id });
@@ -371,6 +389,77 @@ export class OAuthService implements OnModuleInit, OnModuleDestroy {
     return {
       redirectUrl: this.buildRedirect(request.redirectUri, { code, state, iss: base }),
     };
+  }
+
+  async token(body: unknown) {
+    const grantType = bodyString(body, 'grant_type');
+    if (grantType !== 'authorization_code') {
+      throw oauthError(
+        400,
+        grantType ? 'unsupported_grant_type' : 'invalid_request',
+        'grant_type must be authorization_code',
+      );
+    }
+    const code = bodyString(body, 'code');
+    const clientId = bodyString(body, 'client_id');
+    const redirectUri = bodyString(body, 'redirect_uri');
+    const codeVerifier = bodyString(body, 'code_verifier');
+    if (!code || !clientId || !redirectUri || !codeVerifier) {
+      throw oauthError(
+        400,
+        'invalid_request',
+        'code, client_id, redirect_uri and code_verifier are required',
+      );
+    }
+
+    const store: CodeExchangeStore = {
+      findRequest: async (codeHash) => {
+        const row = await this.prisma.oAuthRequest.findUnique({
+          where: { codeHash },
+          include: { user: true },
+        });
+        if (!row) return null;
+        const request: ClaimableCodeRequest = {
+          id: row.id,
+          clientId: row.clientId,
+          redirectUri: row.redirectUri,
+          codeChallenge: row.codeChallenge,
+          role: row.role,
+          resource: row.resource,
+          userId: row.userId,
+          username: row.user?.username ?? null,
+          expiresAt: row.expiresAt,
+        };
+        return request;
+      },
+      deleteRequest: async (id, codeHash, now) => {
+        const { count } = await this.prisma.oAuthRequest.deleteMany({
+          where: { id, codeHash, expiresAt: { gt: now } },
+        });
+        return count;
+      },
+    };
+
+    let request: ClaimableCodeRequest;
+    try {
+      request = await claimAuthorizationCode(
+        store,
+        { code, clientId, redirectUri, codeVerifier },
+      );
+    } catch (error) {
+      if (error instanceof CodeExchangeError) throw invalidGrant(error.message);
+      throw error;
+    }
+
+    const grant = await this.prisma.oAuthGrant.create({
+      data: {
+        userId: request.userId!,
+        clientId: request.clientId,
+        role: request.role,
+        resource: request.resource,
+      },
+    });
+    return this.tokens.issueTokens(grant, request.username!);
   }
 
   private inferRole(query: Record<string, unknown>): AgentRole | null {

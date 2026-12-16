@@ -57,4 +57,10 @@ export class OAuthController {
   async consent(@Body() body: unknown, @Headers('cookie') cookie: string | undefined) {
     return this.oauth.consent(body, cookie);
   }
+
+  @Post('token')
+  @HttpCode(200)
+  token(@Body() body: unknown) {
+    return this.oauth.token(body);
+  }
 }

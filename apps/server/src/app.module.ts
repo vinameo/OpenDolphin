@@ -1,12 +1,31 @@
 import { type DynamicModule, Module } from '@nestjs/common';
-import { LoginThrottleService } from './auth/login-throttle.service.js';
-import { AuthorizationServerMetadataController, OAuthController } from './auth/oauth.controller.js';
-import { OAuthService } from './auth/oauth.service.js';
+import { McpModule } from '@nestjs/mcp';
+import { AuthModule } from './auth/auth.module.js';
+import { DolphinTokenVerifier } from './auth/dolphin-token-verifier.js';
 import { ENV, type Env } from './config/env.js';
 import { HealthController } from './health/health.controller.js';
+import { CommonToolsModule } from './mcp/common/common-tools.module.js';
 import { PrismaService } from './prisma/prisma.service.js';
 
 export { ENV };
+
+function mcpEndpoint(role: 'worker' | 'reviewer', env: Env): DynamicModule {
+  const scope = `dolphin:${role}`;
+  return McpModule.forRoot({
+    name: `dolphin-${role}`,
+    version: '0.1.0',
+    path: `${role}/mcp`,
+    include: [CommonToolsModule],
+    imports: [AuthModule],
+    auth: {
+      verifier: DolphinTokenVerifier,
+      resource: `${env.PUBLIC_BASE_URL}/${role}/mcp`,
+      authorizationServers: [env.PUBLIC_BASE_URL],
+      requiredScopes: [scope],
+      scopesSupported: [scope],
+    },
+  });
+}
 
 @Module({})
 export class AppModule {
@@ -14,15 +33,10 @@ export class AppModule {
     return {
       module: AppModule,
       global: true,
-      controllers: [
-        HealthController,
-        AuthorizationServerMetadataController,
-        OAuthController,
-      ],
+      imports: [AuthModule, CommonToolsModule, mcpEndpoint('worker', env), mcpEndpoint('reviewer', env)],
+      controllers: [HealthController],
       providers: [
         PrismaService,
-        LoginThrottleService,
-        OAuthService,
         { provide: ENV, useValue: env },
       ],
       exports: [ENV, PrismaService],
