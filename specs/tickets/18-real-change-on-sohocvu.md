@@ -17,3 +17,4 @@
 ## Comments
 
 - Owner tạm tắt thông báo (ticket 13). Muốn kiểm tiêu chí "Owner nhận đủ thông báo" thì phải bật `NOTIFY_KIND` trước.
+- Khi thử đóng cửa sổ Worker giữa round: đóng sau khi một ticket đã commit và push. Nếu còn file chưa commit hoặc commit chưa push, `dolphin.py acquire` thoát mã 2 và skill gọi `BLOCK`, nên change dừng chờ owner thay vì làm tiếp. Nếu thấy phiền khi dùng thật thì ghi thành ticket mới.
