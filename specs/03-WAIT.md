@@ -115,7 +115,17 @@ Server chọn `checkAfterSec` theo thời gian change đã ở trạng thái hi�
 | Chưa có luật cho phép lệnh, chạy `agy -p` | Lệnh bị từ chối, nên luật quyền là bắt buộc |
 | Dự phòng hẹn giờ bằng `schedule` (20 giây, 2 lần) | Đạt |
 
-Bài 60 phút dùng bản thử có cùng vòng lặp với `dolphin.py wait`. Chưa thử: cửa sổ app Antigravity, model thật làm theo skill, gõ tin nhắn thường trong lúc chờ, chờ lâu hơn 60 phút, Windows.
+Bài 60 phút dùng bản thử có cùng vòng lặp với `dolphin.py wait`.
+
+Đã thử trong cửa sổ app Antigravity IDE 2.9.0 (Linux) với model thật Gemini 4 Hydrogen (High), ngày 16/12/2026. Lệnh nền là `sleep 120`, tham số như mục 4, đã đối chiếu với log hội thoại của app:
+
+| Tình huống | Kết quả |
+| :--- | :--- |
+| Chờ 120 giây, không gõ gì | Đạt: tự thức ngay khi lệnh xong, 3 lần gọi model |
+| Gõ `/compact` trong lúc chờ | Đạt: lệnh nền vẫn sống, agent tự thức và vẫn nhớ việc cần làm |
+| Gõ tin nhắn thường trong lúc chờ | Đạt: agent trả lời ngay, không chạy lại lệnh, lệnh nền vẫn sống và đánh thức agent khi xong. Thêm 1 lần gọi model |
+
+Chưa thử: `dolphin.py wait` trong cửa sổ app, model thật làm theo skill, chờ lâu hơn 60 phút (trong app: lâu hơn 120 giây), Windows.
 
 Giới hạn: đóng cửa sổ hoặc thoát app thì lệnh nền dừng theo. Mở lại và chạy lại skill là tiếp tục được, nhờ đồng bộ từ git.
 
