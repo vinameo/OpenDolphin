@@ -26,6 +26,7 @@ OpenDolphin chỉ thay phần **tin nhắn** của ai-memory (`memory_message_se
 | [07](07-DOCKER-COMPOSE-AND-INFRA.md) | Docker Compose, Nginx, biến môi trường |
 | [08](08-KIT-INTEGRATION-AND-SKILLS.md) | Script Git, skill, thay đổi cần có trong kit |
 | [09](09-ACCEPTANCE-CHECKLIST.md) | Tiêu chí nghiệm thu |
+| [tickets/](tickets/) | 18 ticket để code, mỗi ticket một file |
 | [reference/dolphin.py](reference/dolphin.py) | Script Git và chờ tới lượt. Phần Git đã thử trên lịch sử SoHocVu |
 | [reference/schema.prisma](reference/schema.prisma) | Schema, đã kiểm với Prisma 7.10.1 và SQLite |
 

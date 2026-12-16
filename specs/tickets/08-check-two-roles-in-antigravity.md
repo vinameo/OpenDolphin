@@ -6,7 +6,7 @@
 
 **Status:** ready-for-human
 
-**Spec:** [04 mục 7](../../../specs/04-AUTH-OAUTH21.md), [08 mục 2](../../../specs/08-KIT-INTEGRATION-AND-SKILLS.md)
+**Spec:** [04 mục 7](../04-AUTH-OAUTH21.md), [08 mục 2](../08-KIT-INTEGRATION-AND-SKILLS.md)
 
 - [ ] Cùng máy, cùng user: đăng nhập Worker ở một checkout rồi Reviewer ở checkout kia, cả hai cùng thấy tool và cùng dùng được.
 - [ ] Ghi lại Antigravity có gửi `resource` khi authorize không.

@@ -2,7 +2,7 @@
 
 OpenDolphin - Orchestration Application for development software.
 
-Đặc tả: [specs/](specs/00-INDEX-AND-BUILD-PLAN.md). Ticket: [.scratch/opendolphin-mvp/issues/](.scratch/opendolphin-mvp/issues/).
+Đặc tả: [specs/](specs/00-INDEX-AND-BUILD-PLAN.md). Ticket: [specs/tickets/](specs/tickets/).
 
 ## Chạy
 

@@ -6,7 +6,7 @@
 
 **Status:** ready-for-agent
 
-**Spec:** [08 mục 2–5](../../../specs/08-KIT-INTEGRATION-AND-SKILLS.md), [03 mục 2, 4](../../../specs/03-WAIT.md)
+**Spec:** [08 mục 2–5](../08-KIT-INTEGRATION-AND-SKILLS.md), [03 mục 2, 4](../03-WAIT.md)
 
 - [ ] Skill đủ các bước ở 08 mục 3 và 4, và xử lý đủ mọi `status`, mã thoát, mã lỗi.
 - [ ] Lệnh chạy đúng từng chữ như luật quyền ở 08 mục 2. Đủ hướng dẫn cài luật quyền và `mcp_config.json` cho một checkout mới.

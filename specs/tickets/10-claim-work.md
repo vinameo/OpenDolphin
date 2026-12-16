@@ -6,7 +6,9 @@
 
 **Status:** ready-for-agent
 
-**Spec:** [02 mục 3](../../../specs/02-DATABASE.md), [01 mục 6–7](../../../specs/01-ARCHITECTURE-AND-FSM.md), [05 mục 3](../../../specs/05-MCP-SERVER-AND-TOOLS.md), [09 mục 3](../../../specs/09-ACCEPTANCE-CHECKLIST.md)
+**Risk:** high
+
+**Spec:** [02 mục 3](../02-DATABASE.md), [01 mục 6–7](../01-ARCHITECTURE-AND-FSM.md), [05 mục 3](../05-MCP-SERVER-AND-TOOLS.md), [09 mục 3](../09-ACCEPTANCE-CHECKLIST.md)
 
 - [ ] 8 Reviewer ở 8 tiến trình cùng nhận 3 change: đúng 3 người được, mỗi người một change khác nhau.
 - [ ] Pool nhận change chờ lâu nhất theo `readyAt`. Pinned chỉ nhận đúng change được nêu. Worker thiếu `changeName` bị từ chối.

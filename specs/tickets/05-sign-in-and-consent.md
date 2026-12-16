@@ -6,7 +6,9 @@
 
 **Status:** ready-for-agent
 
-**Spec:** [04 mục 1–3, 5](../../../specs/04-AUTH-OAUTH21.md), [06 mục 1](../../../specs/06-WEB-AND-DASHBOARD.md), [09 mục 2](../../../specs/09-ACCEPTANCE-CHECKLIST.md)
+**Risk:** high
+
+**Spec:** [04 mục 1–3, 5](../04-AUTH-OAUTH21.md), [06 mục 1](../06-WEB-AND-DASHBOARD.md), [09 mục 2](../09-ACCEPTANCE-CHECKLIST.md)
 
 - [ ] `/.well-known/oauth-authorization-server` đúng như 04 mục 2.
 - [ ] Đăng ký với `redirect_uri` ngoài danh sách cho phép bị từ chối.

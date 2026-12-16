@@ -6,7 +6,7 @@
 
 **Status:** ready-for-agent
 
-**Spec:** [01 mục 4–5](../../../specs/01-ARCHITECTURE-AND-FSM.md), [05 mục 3](../../../specs/05-MCP-SERVER-AND-TOOLS.md), [02 mục 2–3, 5](../../../specs/02-DATABASE.md), [09 mục 3](../../../specs/09-ACCEPTANCE-CHECKLIST.md)
+**Spec:** [01 mục 4–5](../01-ARCHITECTURE-AND-FSM.md), [05 mục 3](../05-MCP-SERVER-AND-TOOLS.md), [02 mục 2–3, 5](../02-DATABASE.md), [09 mục 3](../09-ACCEPTANCE-CHECKLIST.md)
 
 - [ ] Chưa có session: tạo với trạng thái suy từ git, đủ mọi dòng của bảng sự kiện ở 01 mục 5.
 - [ ] Đã có, không ai giữ, git nói khác: cập nhật theo git và ghi `SYNCED_FROM_GIT`.

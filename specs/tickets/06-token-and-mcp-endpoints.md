@@ -6,7 +6,9 @@
 
 **Status:** ready-for-agent
 
-**Spec:** [04 mục 1, 3–4](../../../specs/04-AUTH-OAUTH21.md), [05 mục 1–3](../../../specs/05-MCP-SERVER-AND-TOOLS.md), [01 mục 3](../../../specs/01-ARCHITECTURE-AND-FSM.md), [09 mục 2](../../../specs/09-ACCEPTANCE-CHECKLIST.md)
+**Risk:** high
+
+**Spec:** [04 mục 1, 3–4](../04-AUTH-OAUTH21.md), [05 mục 1–3](../05-MCP-SERVER-AND-TOOLS.md), [01 mục 3](../01-ARCHITECTURE-AND-FSM.md), [09 mục 2](../09-ACCEPTANCE-CHECKLIST.md)
 
 - [ ] Test tự động đi trọn bằng client của MCP SDK: 401 → metadata → đăng ký → đăng nhập → đồng ý → token → gọi tool, cho cả hai vai trò.
 - [ ] Gọi không có token: 401, `resource_metadata` trỏ đúng endpoint đó.

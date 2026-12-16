@@ -131,7 +131,7 @@ Nginx phải có `resolve` ở `upstream`: không có thì Nginx nhớ mãi đ�
 
 **`apps/web`:** build bằng Node, chạy bằng `nginx:stable-alpine`.
 
-`.dockerignore`: `node_modules`, `dist`, file SQLite, `.git`, `.env*`, `specs`, `tests`, `.scratch`, `.claude`.
+`.dockerignore`: `node_modules`, `dist`, file SQLite, `.git`, `.env*`, `specs`, `tests`, `.claude`, `.opencode`.
 
 ## 5. Chạy lần đầu
 

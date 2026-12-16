@@ -4,6 +4,6 @@
 .git
 .env*
 .claude
-.scratch
+.opencode
 specs
 tests

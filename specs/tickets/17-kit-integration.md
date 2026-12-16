@@ -6,7 +6,7 @@
 
 **Status:** ready-for-agent
 
-**Spec:** [08 mục 1, 6](../../../specs/08-KIT-INTEGRATION-AND-SKILLS.md)
+**Spec:** [08 mục 1, 6](../08-KIT-INTEGRATION-AND-SKILLS.md)
 
 - [ ] Đủ bốn việc ở 08 mục 6.
 - [ ] `enabled = false`: hành vi của kit không đổi, toàn bộ test sẵn có của kit vẫn đạt.

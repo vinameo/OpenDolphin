@@ -6,7 +6,7 @@
 
 **Status:** ready-for-human
 
-**Spec:** [09 mục 6](../../../specs/09-ACCEPTANCE-CHECKLIST.md), [08 mục 2, 6](../../../specs/08-KIT-INTEGRATION-AND-SKILLS.md)
+**Spec:** [09 mục 6](../09-ACCEPTANCE-CHECKLIST.md), [08 mục 2, 6](../08-KIT-INTEGRATION-AND-SKILLS.md)
 
 - [ ] Change đi trọn từ duyệt spec tới `DONE`, có một lần trả lại và một lần phản hồi UAT.
 - [ ] Không phải gõ "review change" hay "fix review" lần nào.

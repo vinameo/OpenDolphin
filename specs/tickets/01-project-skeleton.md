@@ -6,7 +6,7 @@
 
 **Status:** done
 
-**Spec:** [00 mục 4–5](../../../specs/00-INDEX-AND-BUILD-PLAN.md), [07](../../../specs/07-DOCKER-COMPOSE-AND-INFRA.md), [09 mục 1](../../../specs/09-ACCEPTANCE-CHECKLIST.md)
+**Spec:** [00 mục 4–5](../00-INDEX-AND-BUILD-PLAN.md), [07](../07-DOCKER-COMPOSE-AND-INFRA.md), [09 mục 1](../09-ACCEPTANCE-CHECKLIST.md)
 
 - [x] Hai container `healthy` với đúng các lệnh ở 07 mục 5 (trừ `user:set`, thuộc ticket 02).
 - [x] Thiếu `JWT_SECRET`, `JWT_SECRET` dưới 32 ký tự hoặc là giá trị mẫu, `PUBLIC_BASE_URL` là `http` với host ngoài localhost: server không khởi động, log nêu đúng tên biến và lý do.
@@ -17,7 +17,7 @@
 
 ## Ghi chú
 
-Ghim phiên bản theo bảng ở 00 mục 4. Thêm `.scratch` và `.claude` vào `.dockerignore`.
+Ghim phiên bản theo bảng ở 00 mục 4. Thêm `.claude` vào `.dockerignore`.
 
 ## Comments
 

@@ -6,7 +6,7 @@
 
 **Status:** ready-for-agent
 
-**Spec:** [08 mục 1](../../../specs/08-KIT-INTEGRATION-AND-SKILLS.md), [03 mục 4](../../../specs/03-WAIT.md), [09 mục 5](../../../specs/09-ACCEPTANCE-CHECKLIST.md), [dolphin.py](../../../specs/reference/dolphin.py)
+**Spec:** [08 mục 1](../08-KIT-INTEGRATION-AND-SKILLS.md), [03 mục 4](../03-WAIT.md), [09 mục 5](../09-ACCEPTANCE-CHECKLIST.md), [dolphin.py](../reference/dolphin.py)
 
 - [ ] Chạy được `info`, `state`, `acquire`, `handoff`, `wait` từ bản trong `scripts/dolphin/`. Bản trong `specs/reference/` bị xóa, link trong spec trỏ sang bản mới, để không có hai bản.
 - [ ] Mọi dòng trong bảng tình huống ở 08 mục 1 có test, dùng repo git tạm.

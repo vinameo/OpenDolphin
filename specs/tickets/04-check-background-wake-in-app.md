@@ -6,7 +6,7 @@
 
 **Status:** ready-for-human
 
-**Spec:** [03 mục 4–5](../../../specs/03-WAIT.md), [04 mục 7](../../../specs/04-AUTH-OAUTH21.md)
+**Spec:** [03 mục 4–5](../03-WAIT.md), [04 mục 7](../04-AUTH-OAUTH21.md)
 
 - [ ] Bảo agent chạy nền một lệnh ngủ 120 giây với tham số ở 03 mục 4 rồi kết thúc lượt: agent tự thức khi lệnh xong.
 - [ ] Lặp lại và gõ `/compact` trong lúc chờ: agent vẫn tự thức.

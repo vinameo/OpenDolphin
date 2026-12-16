@@ -6,7 +6,9 @@
 
 **Status:** ready-for-agent
 
-**Spec:** [04 mục 4](../../../specs/04-AUTH-OAUTH21.md), [02 mục 5](../../../specs/02-DATABASE.md), [09 mục 2](../../../specs/09-ACCEPTANCE-CHECKLIST.md)
+**Risk:** high
+
+**Spec:** [04 mục 4](../04-AUTH-OAUTH21.md), [02 mục 5](../02-DATABASE.md), [09 mục 2](../09-ACCEPTANCE-CHECKLIST.md)
 
 - [ ] Đủ bốn dòng của bảng refresh token ở 04 mục 4, mỗi dòng có test. Mọi từ chối trả 400 `invalid_grant`.
 - [ ] Nhiều tiến trình refresh cùng một token cùng lúc: đều thành công và các token con đều dùng tiếp được.

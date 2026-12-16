@@ -6,7 +6,9 @@
 
 **Status:** ready-for-agent
 
-**Spec:** [01 mục 4](../../../specs/01-ARCHITECTURE-AND-FSM.md), [02 mục 3](../../../specs/02-DATABASE.md), [05 mục 3](../../../specs/05-MCP-SERVER-AND-TOOLS.md), [09 mục 3](../../../specs/09-ACCEPTANCE-CHECKLIST.md)
+**Risk:** high
+
+**Spec:** [01 mục 4](../01-ARCHITECTURE-AND-FSM.md), [02 mục 3](../02-DATABASE.md), [05 mục 3](../05-MCP-SERVER-AND-TOOLS.md), [09 mục 3](../09-ACCEPTANCE-CHECKLIST.md)
 
 - [ ] Test theo bảng cho mọi cặp (trạng thái, sự kiện, vai trò). Cặp ngoài bảng trả `INVALID_TRANSITION` kèm trạng thái hiện tại.
 - [ ] 5 tiến trình gửi cùng một bàn giao: kết quả như nhau, một `SessionEvent`.

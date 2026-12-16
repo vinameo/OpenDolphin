@@ -6,7 +6,7 @@
 
 **Status:** ready-for-agent
 
-**Spec:** [01 mục 4](../../../specs/01-ARCHITECTURE-AND-FSM.md), [05 mục 3](../../../specs/05-MCP-SERVER-AND-TOOLS.md), [09 mục 3](../../../specs/09-ACCEPTANCE-CHECKLIST.md)
+**Spec:** [01 mục 4](../01-ARCHITECTURE-AND-FSM.md), [05 mục 3](../05-MCP-SERVER-AND-TOOLS.md), [09 mục 3](../09-ACCEPTANCE-CHECKLIST.md)
 
 - [ ] Trả lại round thứ 3 liên tiếp (theo `STOP_RULE_ROUNDS`): `BLOCKED`. `RESUME` về `CHANGES_REQUESTED`.
 - [ ] Bộ đếm tăng một lần mỗi round, gửi lại cùng round không tăng; về 0 khi `APPROVED`, `OWNER_FEEDBACK`, `RESUME`.

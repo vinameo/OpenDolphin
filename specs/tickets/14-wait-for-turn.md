@@ -6,7 +6,9 @@
 
 **Status:** ready-for-agent
 
-**Spec:** [03](../../../specs/03-WAIT.md), [05 mục 3](../../../specs/05-MCP-SERVER-AND-TOOLS.md), [09 mục 4](../../../specs/09-ACCEPTANCE-CHECKLIST.md)
+**Risk:** high
+
+**Spec:** [03](../03-WAIT.md), [05 mục 3](../05-MCP-SERVER-AND-TOOLS.md), [09 mục 4](../09-ACCEPTANCE-CHECKLIST.md)
 
 - [ ] `dolphin_wait` trả lời dưới 1 giây, đúng bảng `status` ở 03 mục 2 cho từng vai trò và chế độ, gồm `ownerAction` và `checkAfterSec`.
 - [ ] Bàn giao làm `dolphin.py wait` thoát dưới 2 giây, kể cả khi xảy ra đúng lúc `/api/turn` vừa được gọi.

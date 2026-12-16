@@ -6,7 +6,7 @@
 
 **Status:** ready-for-agent
 
-**Spec:** [02](../../../specs/02-DATABASE.md), [01 mục 3](../../../specs/01-ARCHITECTURE-AND-FSM.md), [07 mục 4–5](../../../specs/07-DOCKER-COMPOSE-AND-INFRA.md), [schema.prisma](../../../specs/reference/schema.prisma)
+**Spec:** [02](../02-DATABASE.md), [01 mục 3](../01-ARCHITECTURE-AND-FSM.md), [07 mục 4–5](../07-DOCKER-COMPOSE-AND-INFRA.md), [schema.prisma](../reference/schema.prisma)
 
 - [ ] Migration đầu tiên tạo đủ các bảng của schema tham chiếu, tự chạy khi container khởi động, bằng user `node`, trên named volume mới.
 - [ ] `user:set <username>` hỏi mật khẩu (tối thiểu 12 ký tự), lưu bằng `argon2id`. Chạy lại với user đã có thì đổi mật khẩu và thu hồi mọi grant của người đó.

@@ -6,7 +6,7 @@
 
 **Status:** ready-for-agent
 
-**Spec:** [05 mục 4](../../../specs/05-MCP-SERVER-AND-TOOLS.md), [07 mục 1](../../../specs/07-DOCKER-COMPOSE-AND-INFRA.md)
+**Spec:** [05 mục 4](../05-MCP-SERVER-AND-TOOLS.md), [07 mục 1](../07-DOCKER-COMPOSE-AND-INFRA.md)
 
 - [ ] Gửi đúng một lần khi change vào `APPROVED`, `IN_UAT`, `RELEASE_PR`, `BLOCKED`. Gửi lại cùng một bàn giao không báo lần nữa.
 - [ ] Nội dung có project, change, round, việc owner cần làm.
