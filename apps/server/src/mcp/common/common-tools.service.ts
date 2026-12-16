@@ -292,8 +292,29 @@ export class CommonToolsService {
     const grantId = grantIdFromContext(ctx);
     const lookup = await this.agentContext.requireAgent(input.agentId, grantId);
     if (!lookup.ok) return lookup.error;
+
     if (input.action !== 'RELEASE') {
-      return toolError('INVALID_ARGUMENT', `Action ${input.action} is not supported yet`);
+      const outcome = await this.sessions.control(
+        lookup.agent,
+        lookup.role,
+        input.changeName,
+        input.action,
+        input.reason,
+      );
+      if (!outcome.ok) {
+        if (outcome.code === 'INVALID_ARGUMENT') {
+          return toolError(
+            'INVALID_ARGUMENT',
+            outcome.message ?? `Change ${input.changeName} does not exist`,
+          );
+        }
+        return toolError(
+          'INVALID_TRANSITION',
+          outcome.message ?? `Action ${input.action} is not allowed`,
+          outcome.currentState,
+        );
+      }
+      return { changeName: input.changeName, state: outcome.state };
     }
 
     const projectId = lookup.agent.projectId;

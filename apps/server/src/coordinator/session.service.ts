@@ -8,6 +8,11 @@ import type {
   ChangeState,
 } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import {
+  controlChange,
+  type ControlAction,
+  type ControlOutcome,
+} from './control.js';
 import type { GitState } from './git-state.js';
 import { stateFromGitEvent } from './git-state.js';
 import {
@@ -169,12 +174,14 @@ export async function releaseChangeSession(
 @Injectable()
 export class SessionService {
   private readonly leaseMs: number;
+  private readonly stopRuleRounds: number;
 
   constructor(
     private readonly prisma: PrismaService,
     @Inject(ENV) env: Env,
   ) {
     this.leaseMs = env.LEASE_MINUTES * 60 * 1000;
+    this.stopRuleRounds = env.STOP_RULE_ROUNDS;
   }
 
   private leaseFrom(now: Date): Date {
@@ -261,7 +268,17 @@ export class SessionService {
     role: AgentRole,
     input: HandoffInput,
   ): Promise<HandoffOutcome> {
-    return handoffChange(this.prisma, agent, role, input);
+    return handoffChange(this.prisma, agent, role, input, this.stopRuleRounds);
+  }
+
+  async control(
+    agent: AgentInstance,
+    role: AgentRole,
+    changeName: string,
+    action: ControlAction,
+    reason: string,
+  ): Promise<ControlOutcome> {
+    return controlChange(this.prisma, agent, role, changeName, action, reason);
   }
 
   async syncFromGit(projectId: string, agentId: string, git: GitState): Promise<SyncResult> {
@@ -373,6 +390,9 @@ export class SessionService {
               summary: null,
               blockReason: null,
               resumeState: null,
+              ...(targetState === 'APPROVED' || targetState === 'OWNER_FEEDBACK'
+                ? { consecutiveRejects: 0 }
+                : {}),
             }
           : {}),
         ...(keepHolder ? {} : { holderId: null, leaseExpiresAt: null }),

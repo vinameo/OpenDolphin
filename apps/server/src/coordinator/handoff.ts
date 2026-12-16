@@ -121,11 +121,27 @@ function currentResult(session: ChangeSession): HandoffOutcome {
   };
 }
 
+async function rejectRoundAlreadyCounted(
+  db: PrismaClient,
+  sessionId: string,
+  round: number,
+): Promise<boolean> {
+  const last = await db.sessionEvent.findFirst({
+    where: {
+      sessionId,
+      event: { in: ['CHANGES_REQUESTED', 'APPROVED', 'OWNER_FEEDBACK', 'RESUMED'] },
+    },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+  });
+  return last?.event === 'CHANGES_REQUESTED' && last.round === round;
+}
+
 export async function handoffChange(
   db: PrismaClient,
   agent: AgentInstance,
   role: AgentRole,
   input: HandoffInput,
+  stopRuleRounds = 3,
 ): Promise<HandoffOutcome> {
   if (agent.projectId === null) {
     return { ok: false, code: 'INVALID_ARGUMENT', message: 'Agent has no project' };
@@ -170,20 +186,40 @@ export async function handoffChange(
       return { ok: false, code: 'INVALID_TRANSITION', currentState: session.state };
     }
 
-    const nextState = target ?? session.state;
+    let nextState = target ?? session.state;
+    let consecutiveRejects = session.consecutiveRejects;
+    const resetRejects = input.event === 'APPROVED' || input.event === 'OWNER_FEEDBACK';
+    if (resetRejects) consecutiveRejects = 0;
+    let stopRuleBlocked = false;
+    if (target !== null && input.event === 'CHANGES_REQUESTED') {
+      if (!(await rejectRoundAlreadyCounted(db, session.id, input.round))) {
+        consecutiveRejects = session.consecutiveRejects + 1;
+      }
+      if (consecutiveRejects >= stopRuleRounds) {
+        nextState = 'BLOCKED';
+        stopRuleBlocked = true;
+      }
+    }
+
     const stateChanged = nextState !== session.state;
     const data: Prisma.ChangeSessionUncheckedUpdateManyInput =
       target === null
-        ? { expectedSha: input.commitSha, version: { increment: 1 } }
+        ? {
+            expectedSha: input.commitSha,
+            version: { increment: 1 },
+            ...(resetRejects ? { consecutiveRejects: 0 } : {}),
+          }
         : {
-            state: target,
+            state: nextState,
             round: input.round,
             expectedSha: input.commitSha,
             reportFile: reportFileValue(input.reportFile),
             summary: input.summary,
+            consecutiveRejects,
             holderId: null,
             leaseExpiresAt: null,
             version: { increment: 1 },
+            ...(stopRuleBlocked ? { resumeState: 'CHANGES_REQUESTED' as ChangeState } : {}),
             ...(stateChanged ? { readyAt: now } : {}),
           };
 

@@ -90,6 +90,11 @@ Mọi cặp không có trong bảng đều bị từ chối với `INVALID_TRANS
 
 **Stop rule.** `consecutiveRejects` tăng một lần cho mỗi round bị trả lại, về 0 khi `APPROVED`, `OWNER_FEEDBACK` hoặc `RESUME`. Ngưỡng là `STOP_RULE_ROUNDS=3`, theo `review-change`.
 
+**Bổ sung khi làm ticket 12:**
+
+- `BLOCK` khi đang `BUILDING`, `FIXING`, `REVIEWING`: `resumeState` là trạng thái **trước khi nhận**, giống `RELEASE`, để việc được nhận lại bình thường.
+- `BLOCK` khi đã `BLOCKED`: không đổi gì, trả trạng thái hiện tại. Nếu không, `resumeState` sẽ thành `BLOCKED` và không gỡ ra được.
+
 **Hai nút owner cần:** "Yêu cầu sửa lại" là `OWNER_FEEDBACK` (skill `owner-feedback` ghi `feedback.md`), "Hủy change" là `DROP`. Chưa có Dashboard thì owner nói với Reviewer, đúng như kit đang làm.
 
 ## 5. Đồng bộ từ git
