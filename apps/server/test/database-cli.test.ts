@@ -80,6 +80,61 @@ describe('user:set', () => {
   });
 });
 
+describe('grant commands', () => {
+  it('lists grants and revokes one by id', async () => {
+    const db = createPrismaClient(temp.url);
+    let grantId: string;
+    try {
+      const user = await db.user.create({
+        data: { username: 'admin', passwordHash: 'not-used-by-this-test' },
+      });
+      const client = await db.oAuthClient.create({
+        data: { name: 'Antigravity', redirectUris: ['https://antigravity.google/oauth-callback'] },
+      });
+      const grant = await db.oAuthGrant.create({
+        data: {
+          userId: user.id,
+          clientId: client.id,
+          role: 'WORKER',
+          resource: 'https://dolphin.example/worker/mcp',
+        },
+      });
+      grantId = grant.id;
+    } finally {
+      await db.$disconnect();
+    }
+
+    const list = await invoke(['grant:list']);
+    expect(list.code).toBe(0);
+    expect(list.stdout).toContain(grantId);
+    expect(list.stdout).toContain('admin');
+    expect(list.stdout).toContain('WORKER');
+    expect(list.stdout).toContain('active');
+
+    const revoke = await invoke(['grant:revoke', grantId]);
+    expect(revoke.code).toBe(0);
+    expect(revoke.stdout).toContain(grantId);
+
+    const dbAfter = createPrismaClient(temp.url);
+    try {
+      const grant = await dbAfter.oAuthGrant.findUniqueOrThrow({ where: { id: grantId } });
+      expect(grant.revokedAt).not.toBeNull();
+    } finally {
+      await dbAfter.$disconnect();
+    }
+
+    const listAfter = await invoke(['grant:list']);
+    expect(listAfter.code).toBe(0);
+    expect(listAfter.stdout).toContain('revoked');
+  });
+
+  it('reports a clear error for an unknown grant id', async () => {
+    const result = await invoke(['grant:revoke', 'no-such-grant']);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('Grant not found');
+  });
+});
+
 describe('project:add', () => {
   it('maps four ways of writing one repo URL to one project without keeping the token', async () => {
     const variants = [

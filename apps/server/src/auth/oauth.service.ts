@@ -16,10 +16,11 @@ import {
   claimAuthorizationCode,
   CodeExchangeError,
   type ClaimableCodeRequest,
-  type CodeExchangeStore,
 } from './code-exchange.js';
 import { LoginThrottleService } from './login-throttle.service.js';
+import { createPrismaCodeExchangeStore } from './prisma-code-store.js';
 import { isAllowedRedirectUri } from './redirect-uris.js';
+import { redeemRefreshToken } from './refresh-token.js';
 import { TokenService } from './token.service.js';
 
 const SIGN_IN_TTL_MS = 10 * 60 * 1000;
@@ -144,10 +145,14 @@ export class OAuthService implements OnModuleInit, OnModuleDestroy {
 
   async deleteExpired(): Promise<void> {
     try {
-      await this.prisma.oAuthRequest.deleteMany({ where: { expiresAt: { lt: new Date() } } });
+      const now = new Date();
+      await this.prisma.$transaction([
+        this.prisma.oAuthRequest.deleteMany({ where: { expiresAt: { lt: now } } }),
+        this.prisma.refreshToken.deleteMany({ where: { expiresAt: { lt: now } } }),
+      ]);
     } catch (error) {
       this.logger.error(
-        'Failed to delete expired OAuth requests',
+        'Failed to delete expired OAuth requests and refresh tokens',
         error instanceof Error ? error.stack : String(error),
       );
     }
@@ -393,13 +398,37 @@ export class OAuthService implements OnModuleInit, OnModuleDestroy {
 
   async token(body: unknown) {
     const grantType = bodyString(body, 'grant_type');
-    if (grantType !== 'authorization_code') {
-      throw oauthError(
-        400,
-        grantType ? 'unsupported_grant_type' : 'invalid_request',
-        'grant_type must be authorization_code',
-      );
+    if (grantType === 'authorization_code') return this.exchangeAuthorizationCode(body);
+    if (grantType === 'refresh_token') return this.refreshTokenGrant(body);
+    throw oauthError(
+      400,
+      grantType ? 'unsupported_grant_type' : 'invalid_request',
+      'grant_type must be authorization_code or refresh_token',
+    );
+  }
+
+  async revoke(body: unknown): Promise<void> {
+    const token = bodyString(body, 'token');
+    if (!token) throw oauthError(400, 'invalid_request', 'token is required');
+
+    let grantId: string | null = null;
+    const refresh = await this.prisma.refreshToken.findUnique({
+      where: { hash: sha256(token) },
+    });
+    if (refresh) {
+      grantId = refresh.grantId;
+    } else {
+      grantId = await this.tokens.grantIdFromAccessToken(token);
     }
+    if (!grantId) return;
+
+    await this.prisma.oAuthGrant.updateMany({
+      where: { id: grantId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+  }
+
+  private async exchangeAuthorizationCode(body: unknown) {
     const code = bodyString(body, 'code');
     const clientId = bodyString(body, 'client_id');
     const redirectUri = bodyString(body, 'redirect_uri');
@@ -412,38 +441,10 @@ export class OAuthService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
-    const store: CodeExchangeStore = {
-      findRequest: async (codeHash) => {
-        const row = await this.prisma.oAuthRequest.findUnique({
-          where: { codeHash },
-          include: { user: true },
-        });
-        if (!row) return null;
-        const request: ClaimableCodeRequest = {
-          id: row.id,
-          clientId: row.clientId,
-          redirectUri: row.redirectUri,
-          codeChallenge: row.codeChallenge,
-          role: row.role,
-          resource: row.resource,
-          userId: row.userId,
-          username: row.user?.username ?? null,
-          expiresAt: row.expiresAt,
-        };
-        return request;
-      },
-      deleteRequest: async (id, codeHash, now) => {
-        const { count } = await this.prisma.oAuthRequest.deleteMany({
-          where: { id, codeHash, expiresAt: { gt: now } },
-        });
-        return count;
-      },
-    };
-
     let request: ClaimableCodeRequest;
     try {
       request = await claimAuthorizationCode(
-        store,
+        createPrismaCodeExchangeStore(this.prisma),
         { code, clientId, redirectUri, codeVerifier },
       );
     } catch (error) {
@@ -451,15 +452,33 @@ export class OAuthService implements OnModuleInit, OnModuleDestroy {
       throw error;
     }
 
-    const grant = await this.prisma.oAuthGrant.create({
-      data: {
-        userId: request.userId!,
-        clientId: request.clientId,
-        role: request.role,
-        resource: request.resource,
-      },
+    const now = new Date();
+    return this.prisma.$transaction(async (tx) => {
+      const grant = await tx.oAuthGrant.create({
+        data: {
+          userId: request.userId!,
+          clientId: request.clientId,
+          role: request.role,
+          resource: request.resource,
+        },
+      });
+      return this.tokens.issueTokens(grant, request.username!, tx, now);
     });
-    return this.tokens.issueTokens(grant, request.username!);
+  }
+
+  private async refreshTokenGrant(body: unknown) {
+    const refreshToken = bodyString(body, 'refresh_token');
+    if (!refreshToken) throw invalidGrant('A refresh token is required');
+    const clientId = bodyString(body, 'client_id');
+    const now = new Date();
+    const result = await redeemRefreshToken(this.prisma, refreshToken, clientId, now);
+    if (!result.ok) throw invalidGrant(result.description);
+    return this.tokens.tokenResponse(
+      result.grant,
+      result.grant.user.username,
+      result.refreshToken,
+      now,
+    );
   }
 
   private inferRole(query: Record<string, unknown>): AgentRole | null {

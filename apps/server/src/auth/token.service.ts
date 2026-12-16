@@ -1,12 +1,11 @@
-import { createHash, randomBytes } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
-import { SignJWT } from 'jose';
+import { jwtVerify, SignJWT } from 'jose';
 import { ENV, type Env } from '../config/env.js';
 import type { AgentRole, OAuthGrant } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { createRefreshToken, type RefreshTokenWriter } from './refresh-token.js';
 
 export const ACCESS_TOKEN_TTL_SECONDS = 24 * 60 * 60;
-export const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 export interface TokenResponse {
   access_token: string;
@@ -20,9 +19,7 @@ export function roleScope(role: AgentRole): string {
   return `dolphin:${role === 'WORKER' ? 'worker' : 'reviewer'}`;
 }
 
-export function sha256(value: string): string {
-  return createHash('sha256').update(value).digest('hex');
-}
+export type TokenGrant = Pick<OAuthGrant, 'id' | 'clientId' | 'role' | 'resource'>;
 
 @Injectable()
 export class TokenService {
@@ -35,9 +32,24 @@ export class TokenService {
     this.secret = new TextEncoder().encode(env.JWT_SECRET);
   }
 
-  async issueTokens(grant: OAuthGrant, username: string): Promise<TokenResponse> {
+  async issueTokens(
+    grant: TokenGrant,
+    username: string,
+    db: RefreshTokenWriter = this.prisma,
+    now = new Date(),
+  ): Promise<TokenResponse> {
+    const { refreshToken } = await createRefreshToken(db, grant.id, now);
+    return this.tokenResponse(grant, username, refreshToken, now);
+  }
+
+  async tokenResponse(
+    grant: TokenGrant,
+    username: string,
+    refreshToken: string,
+    now = new Date(),
+  ): Promise<TokenResponse> {
     const scope = roleScope(grant.role);
-    const nowSeconds = Math.floor(Date.now() / 1000);
+    const nowSeconds = Math.floor(now.getTime() / 1000);
     const accessToken = await new SignJWT({
       client_id: grant.clientId,
       grant_id: grant.id,
@@ -51,15 +63,6 @@ export class TokenService {
       .setExpirationTime(nowSeconds + ACCESS_TOKEN_TTL_SECONDS)
       .sign(this.secret);
 
-    const refreshToken = randomBytes(32).toString('base64url');
-    await this.prisma.refreshToken.create({
-      data: {
-        grantId: grant.id,
-        hash: sha256(refreshToken),
-        expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
-      },
-    });
-
     return {
       access_token: accessToken,
       token_type: 'Bearer',
@@ -67,5 +70,17 @@ export class TokenService {
       refresh_token: refreshToken,
       scope,
     };
+  }
+
+  async grantIdFromAccessToken(token: string): Promise<string | null> {
+    try {
+      const { payload } = await jwtVerify(token, this.secret, {
+        algorithms: ['HS256'],
+        issuer: this.env.PUBLIC_BASE_URL,
+      });
+      return typeof payload.grant_id === 'string' ? payload.grant_id : null;
+    } catch {
+      return null;
+    }
   }
 }

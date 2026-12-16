@@ -60,7 +60,15 @@ export class OAuthController {
 
   @Post('token')
   @HttpCode(200)
-  token(@Body() body: unknown) {
+  token(@Body() body: unknown, @Res({ passthrough: true }) res: HeaderResponse) {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Pragma', 'no-cache');
     return this.oauth.token(body);
+  }
+
+  @Post('revoke')
+  @HttpCode(200)
+  revoke(@Body() body: unknown) {
+    return this.oauth.revoke(body);
   }
 }

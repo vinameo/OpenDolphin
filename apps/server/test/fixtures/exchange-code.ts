@@ -1,23 +1,38 @@
-import Database from 'better-sqlite3';
-import type { CodeExchangeStore } from '../../src/auth/code-exchange.js';
+import { existsSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (
+      specifier.startsWith('.') &&
+      specifier.endsWith('.js') &&
+      context.parentURL?.startsWith('file:')
+    ) {
+      const candidate = new URL(`${specifier.slice(0, -3)}.ts`, context.parentURL);
+      if (existsSync(fileURLToPath(candidate))) {
+        return { url: candidate.href, shortCircuit: true };
+      }
+    }
+    return nextResolve(specifier, context);
+  },
+});
 
 type CodeExchangeModule = typeof import('../../src/auth/code-exchange.js');
+type CodeStoreModule = typeof import('../../src/auth/prisma-code-store.js');
+type PrismaClientModule = typeof import('../../src/prisma/client.js');
+
 const codeExchange = await import(
   new URL('../../src/auth/code-exchange.ts', import.meta.url).href
 ) as CodeExchangeModule;
-const { claimAuthorizationCode, CodeExchangeError } = codeExchange;
+const codeStore = await import(
+  new URL('../../src/auth/prisma-code-store.ts', import.meta.url).href
+) as CodeStoreModule;
+const prismaClient = await import(
+  new URL('../../src/prisma/client.ts', import.meta.url).href
+) as PrismaClientModule;
 
-interface RawRequestRow {
-  id: string;
-  clientId: string;
-  redirectUri: string;
-  codeChallenge: string;
-  role: 'WORKER' | 'REVIEWER';
-  resource: string;
-  userId: string | null;
-  username: string | null;
-  expiresAt: unknown;
-}
+const { claimAuthorizationCode, CodeExchangeError } = codeExchange;
 
 interface ExchangeInput {
   code: string;
@@ -26,58 +41,24 @@ interface ExchangeInput {
   codeVerifier: string;
 }
 
-function parseDate(value: unknown): Date {
-  if (value instanceof Date) return value;
-  if (typeof value === 'number') return new Date(value);
-  const text = String(value);
-  if (/^\d+$/.test(text)) return new Date(Number(text));
-  return new Date(text);
-}
-
 const chunks: Buffer[] = [];
 for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
 const input = JSON.parse(Buffer.concat(chunks).toString()) as ExchangeInput;
-const file = process.env.DATABASE_URL?.replace(/^file:/, '');
-if (!file) throw new Error('DATABASE_URL is required');
+const databaseUrl = process.env.DATABASE_URL;
+if (!databaseUrl) throw new Error('DATABASE_URL is required');
 
-const db = new Database(file, { timeout: 5000 });
-db.pragma('busy_timeout = 5000');
-
-const store: CodeExchangeStore = {
-  findRequest: async (codeHash) => {
-    const row = db
-      .prepare(
-        `SELECT r.id, r.clientId, r.redirectUri, r.codeChallenge, r.role, r.resource,
-                r.userId, r.expiresAt, u.username
-         FROM OAuthRequest r LEFT JOIN User u ON u.id = r.userId
-         WHERE r.codeHash = ?`,
-      )
-      .get(codeHash) as RawRequestRow | undefined;
-    if (!row) return null;
-    return { ...row, expiresAt: parseDate(row.expiresAt) };
-  },
-  deleteRequest: async (id, codeHash, now) => {
-    const row = db
-      .prepare('SELECT expiresAt FROM OAuthRequest WHERE id = ? AND codeHash = ?')
-      .get(id, codeHash) as { expiresAt: unknown } | undefined;
-    if (!row || parseDate(row.expiresAt).getTime() <= now.getTime()) return 0;
-    return db
-      .prepare('DELETE FROM OAuthRequest WHERE id = ? AND codeHash = ?')
-      .run(id, codeHash).changes;
-  },
-};
-
+const db = prismaClient.createPrismaClient(databaseUrl);
 let output: { ok: boolean; code?: string };
 try {
-  await claimAuthorizationCode(store, input);
+  await claimAuthorizationCode(codeStore.createPrismaCodeExchangeStore(db), input);
   output = { ok: true };
 } catch (error) {
   if (error instanceof CodeExchangeError) {
     output = { ok: false, code: 'invalid_grant' };
   } else {
-    db.close();
     throw error;
   }
+} finally {
+  await db.$disconnect();
 }
-db.close();
 process.stdout.write(JSON.stringify(output));

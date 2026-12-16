@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:net';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import {
@@ -19,6 +20,8 @@ import argon2 from 'argon2';
 import { decodeJwt, SignJWT } from 'jose';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
+import { OAuthService } from '../src/auth/oauth.service.js';
+import { runCli } from '../src/cli.js';
 import { AgentContextService } from '../src/mcp/common/agent-context.service.js';
 import { parseEnv } from '../src/config/env.js';
 import { createPrismaClient } from '../src/prisma/client.js';
@@ -33,6 +36,10 @@ const JWT_SECRET = '0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2
 const FIXTURE = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   'fixtures/exchange-code.ts',
+);
+const REFRESH_FIXTURE = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  'fixtures/refresh-token.ts',
 );
 
 let temp: TempDatabase;
@@ -162,7 +169,7 @@ async function createAuthorizationCode(
 async function exchangeCode(
   baseUrl: string,
   input: { code: string; clientId: string; redirectUri: string; codeVerifier: string },
-): Promise<{ status: number; body: Record<string, unknown> }> {
+): Promise<{ status: number; body: Record<string, unknown>; headers: Headers }> {
   const response = await fetch(`${baseUrl}/oauth/token`, {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
@@ -174,7 +181,33 @@ async function exchangeCode(
       code_verifier: input.codeVerifier,
     }),
   });
-  return { status: response.status, body: await jsonObject(response) };
+  return { status: response.status, body: await jsonObject(response), headers: response.headers };
+}
+
+async function exchangeRefreshToken(
+  baseUrl: string,
+  refreshToken: string,
+  clientId?: string,
+): Promise<{ response: Response; status: number; body: Record<string, unknown> }> {
+  const params = new URLSearchParams({
+    grant_type: 'refresh_token',
+    refresh_token: refreshToken,
+  });
+  if (clientId) params.set('client_id', clientId);
+  const response = await fetch(`${baseUrl}/oauth/token`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: params,
+  });
+  return { response, status: response.status, body: await jsonObject(response) };
+}
+
+async function revokeToken(baseUrl: string, token: string): Promise<Response> {
+  return fetch(`${baseUrl}/oauth/revoke`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ token }),
+  });
 }
 
 async function obtainToken(
@@ -371,6 +404,8 @@ describe('OAuth token endpoint', () => {
       codeVerifier: created.verifier,
     });
     expect(exchanged.status).toBe(200);
+    expect(exchanged.headers.get('cache-control')).toBe('no-store');
+    expect(exchanged.headers.get('pragma')).toBe('no-cache');
     expect(exchanged.body.token_type).toBe('Bearer');
     expect(exchanged.body.expires_in).toBe(86400);
     expect(exchanged.body.scope).toBe('dolphin:worker');
@@ -420,6 +455,8 @@ describe('OAuth token endpoint', () => {
       codeVerifier: 'wrong-verifier-with-enough-length-0123456789abcdef',
     });
     expect(wrongPkce.status).toBe(400);
+    expect(wrongPkce.headers.get('cache-control')).toBe('no-store');
+    expect(wrongPkce.headers.get('pragma')).toBe('no-cache');
     expect(wrongPkce.body.error).toBe('invalid_grant');
 
     const retry = await exchangeCode(baseUrl, {
@@ -459,6 +496,299 @@ describe('OAuth token endpoint', () => {
     expect(winners).toHaveLength(1);
     expect(losers).toHaveLength(4);
     expect(losers.every((result) => result.output.code === 'invalid_grant')).toBe(true);
+  });
+});
+
+describe('refresh tokens', () => {
+  it('rotates an unused refresh token and issues a working child token', async () => {
+    const { baseUrl } = await startServer();
+    await seedUser();
+    const worker = await obtainToken(baseUrl, 'worker');
+
+    const refreshed = await exchangeRefreshToken(baseUrl, worker.refreshToken, worker.clientId);
+    expect(refreshed.status).toBe(200);
+    expect(refreshed.response.headers.get('cache-control')).toBe('no-store');
+    expect(refreshed.response.headers.get('pragma')).toBe('no-cache');
+    expect(refreshed.body.token_type).toBe('Bearer');
+    expect(refreshed.body.expires_in).toBe(86400);
+    expect(refreshed.body.scope).toBe('dolphin:worker');
+    const childRefresh = stringField(refreshed.body, 'refresh_token');
+    const childAccess = stringField(refreshed.body, 'access_token');
+    expect(childRefresh).not.toBe(worker.refreshToken);
+    expect(decodeJwt(childAccess).grant_id).toBe(worker.grantId);
+    expect((await mcpInitialize(baseUrl, 'worker', childAccess)).status).toBe(200);
+
+    const db = createPrismaClient(temp.url);
+    try {
+      const tokens = await db.refreshToken.findMany({ where: { grantId: worker.grantId } });
+      expect(tokens).toHaveLength(2);
+      const old = tokens.find(
+        (token) => token.hash === createHash('sha256').update(worker.refreshToken).digest('hex'),
+      );
+      expect(old?.rotatedAt).not.toBeNull();
+      const child = tokens.find(
+        (token) => token.hash === createHash('sha256').update(childRefresh).digest('hex'),
+      );
+      expect(child?.rotatedAt).toBeNull();
+      expect(child!.expiresAt.getTime() - Date.now()).toBeGreaterThan(29 * 24 * 60 * 60 * 1000);
+      const grant = await db.oAuthGrant.findUniqueOrThrow({ where: { id: worker.grantId } });
+      expect(grant.revokedAt).toBeNull();
+    } finally {
+      await db.$disconnect();
+    }
+  });
+
+  it('accepts a token rotated within 30 seconds and keeps every child usable', async () => {
+    const { baseUrl } = await startServer();
+    await seedUser();
+    const worker = await obtainToken(baseUrl, 'worker');
+
+    const first = await exchangeRefreshToken(baseUrl, worker.refreshToken, worker.clientId);
+    expect(first.status).toBe(200);
+    const second = await exchangeRefreshToken(baseUrl, worker.refreshToken, worker.clientId);
+    expect(second.status).toBe(200);
+    const firstChild = stringField(first.body, 'refresh_token');
+    const secondChild = stringField(second.body, 'refresh_token');
+    expect(firstChild).not.toBe(secondChild);
+
+    expect((await exchangeRefreshToken(baseUrl, firstChild, worker.clientId)).status).toBe(200);
+    expect((await exchangeRefreshToken(baseUrl, secondChild, worker.clientId)).status).toBe(200);
+
+    const db = createPrismaClient(temp.url);
+    try {
+      const grant = await db.oAuthGrant.findUniqueOrThrow({ where: { id: worker.grantId } });
+      expect(grant.revokedAt).toBeNull();
+      expect(await db.refreshToken.count({ where: { grantId: worker.grantId } })).toBe(5);
+    } finally {
+      await db.$disconnect();
+    }
+  });
+
+  it('revokes the grant when an old token is reused after 30 seconds', async () => {
+    const { baseUrl } = await startServer();
+    await seedUser();
+    const worker = await obtainToken(baseUrl, 'worker');
+
+    const refreshed = await exchangeRefreshToken(baseUrl, worker.refreshToken, worker.clientId);
+    expect(refreshed.status).toBe(200);
+    const childAccess = stringField(refreshed.body, 'access_token');
+    const childRefresh = stringField(refreshed.body, 'refresh_token');
+    expect((await mcpInitialize(baseUrl, 'worker', childAccess)).status).toBe(200);
+
+    const db = createPrismaClient(temp.url);
+    try {
+      const oldHash = createHash('sha256').update(worker.refreshToken).digest('hex');
+      await db.refreshToken.update({
+        where: { hash: oldHash },
+        data: { rotatedAt: new Date(Date.now() - 31_000) },
+      });
+    } finally {
+      await db.$disconnect();
+    }
+
+    const reused = await exchangeRefreshToken(baseUrl, worker.refreshToken, worker.clientId);
+    expect(reused.status).toBe(400);
+    expect(reused.body.error).toBe('invalid_grant');
+
+    const dbAfter = createPrismaClient(temp.url);
+    try {
+      const grant = await dbAfter.oAuthGrant.findUniqueOrThrow({ where: { id: worker.grantId } });
+      expect(grant.revokedAt).not.toBeNull();
+    } finally {
+      await dbAfter.$disconnect();
+    }
+
+    const childRefreshed = await exchangeRefreshToken(baseUrl, childRefresh, worker.clientId);
+    expect(childRefreshed.status).toBe(400);
+    expect(childRefreshed.body.error).toBe('invalid_grant');
+    expect((await mcpInitialize(baseUrl, 'worker', childAccess)).status).toBe(401);
+  });
+
+  it('rejects a missing, unknown or expired refresh token with 400 invalid_grant', async () => {
+    const { baseUrl } = await startServer();
+    await seedUser();
+    const worker = await obtainToken(baseUrl, 'worker');
+
+    const missing = await fetch(`${baseUrl}/oauth/token`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'refresh_token' }),
+    });
+    expect(missing.status).toBe(400);
+    expect((await jsonObject(missing)).error).toBe('invalid_grant');
+
+    const unknown = await exchangeRefreshToken(baseUrl, 'not-a-real-refresh-token', worker.clientId);
+    expect(unknown.status).toBe(400);
+    expect(unknown.body.error).toBe('invalid_grant');
+
+    const db = createPrismaClient(temp.url);
+    try {
+      const hash = createHash('sha256').update(worker.refreshToken).digest('hex');
+      await db.refreshToken.update({
+        where: { hash },
+        data: { expiresAt: new Date(Date.now() - 1000) },
+      });
+    } finally {
+      await db.$disconnect();
+    }
+    const expired = await exchangeRefreshToken(baseUrl, worker.refreshToken, worker.clientId);
+    expect(expired.status).toBe(400);
+    expect(expired.body.error).toBe('invalid_grant');
+
+    const dbAfter = createPrismaClient(temp.url);
+    try {
+      const grant = await dbAfter.oAuthGrant.findUniqueOrThrow({ where: { id: worker.grantId } });
+      expect(grant.revokedAt).toBeNull();
+    } finally {
+      await dbAfter.$disconnect();
+    }
+  });
+
+  it('lets several processes refresh the same token at once and keeps every child usable', async () => {
+    const { baseUrl } = await startServer();
+    await seedUser();
+    const worker = await obtainToken(baseUrl, 'worker');
+
+    const results = await runProcesses<
+      { refreshToken: string; clientId: string },
+      { ok: true; refreshToken: string } | { ok: false; description: string }
+    >({
+      script: REFRESH_FIXTURE,
+      inputs: Array.from({ length: 5 }, () => ({
+        refreshToken: worker.refreshToken,
+        clientId: worker.clientId,
+      })),
+      env: { DATABASE_URL: temp.url },
+    });
+    expect(results.every((result) => result.output.ok)).toBe(true);
+    const childTokens = results.map((result) =>
+      result.output.ok ? result.output.refreshToken : '',
+    );
+    expect(new Set(childTokens).size).toBe(5);
+
+    for (const child of childTokens) {
+      const next = await exchangeRefreshToken(baseUrl, child, worker.clientId);
+      expect(next.status).toBe(200);
+    }
+
+    const db = createPrismaClient(temp.url);
+    try {
+      const grant = await db.oAuthGrant.findUniqueOrThrow({ where: { id: worker.grantId } });
+      expect(grant.revokedAt).toBeNull();
+    } finally {
+      await db.$disconnect();
+    }
+  });
+});
+
+describe('grant revocation', () => {
+  it('revokes a grant through POST /oauth/revoke and rejects the next MCP request', async () => {
+    const { baseUrl } = await startServer();
+    await seedUser();
+    const worker = await obtainToken(baseUrl, 'worker');
+
+    const response = await revokeToken(baseUrl, worker.refreshToken);
+    expect(response.status).toBe(200);
+
+    const db = createPrismaClient(temp.url);
+    try {
+      const grant = await db.oAuthGrant.findUniqueOrThrow({ where: { id: worker.grantId } });
+      expect(grant.revokedAt).not.toBeNull();
+    } finally {
+      await db.$disconnect();
+    }
+
+    expect((await mcpInitialize(baseUrl, 'worker', worker.accessToken)).status).toBe(401);
+    const refreshed = await exchangeRefreshToken(baseUrl, worker.refreshToken, worker.clientId);
+    expect(refreshed.status).toBe(400);
+    expect(refreshed.body.error).toBe('invalid_grant');
+  });
+
+  it('revokes a grant when the access token is submitted and ignores unknown tokens', async () => {
+    const { baseUrl } = await startServer();
+    await seedUser();
+    const worker = await obtainToken(baseUrl, 'worker');
+
+    expect((await revokeToken(baseUrl, 'unknown-token')).status).toBe(200);
+    expect((await revokeToken(baseUrl, worker.accessToken)).status).toBe(200);
+    expect((await mcpInitialize(baseUrl, 'worker', worker.accessToken)).status).toBe(401);
+  });
+
+  it('revokes a grant with the CLI grant:revoke command and rejects the next MCP request', async () => {
+    const { baseUrl } = await startServer();
+    await seedUser();
+    const worker = await obtainToken(baseUrl, 'worker');
+
+    const stdout: string[] = [];
+    const stderr: string[] = [];
+    const code = await runCli(['grant:revoke', worker.grantId], {
+      env: { DATABASE_URL: temp.url },
+      stdin: Readable.from([]),
+      stdout: { write: (text: string) => stdout.push(text) },
+      stderr: { write: (text: string) => stderr.push(text) },
+    });
+    expect(code).toBe(0);
+    expect(stdout.join('')).toContain(worker.grantId);
+    expect(stderr.join('')).toBe('');
+
+    expect((await mcpInitialize(baseUrl, 'worker', worker.accessToken)).status).toBe(401);
+  });
+});
+
+describe('daily cleanup', () => {
+  it('deletes expired sign-in requests and refresh tokens but keeps active rows', async () => {
+    const { baseUrl, app } = await startServer();
+    await seedUser();
+    const worker = await obtainToken(baseUrl, 'worker');
+
+    const db = createPrismaClient(temp.url);
+    try {
+      const client = await db.oAuthClient.findFirstOrThrow();
+      const expiredRequest = await db.oAuthRequest.create({
+        data: {
+          clientId: client.id,
+          redirectUri: REDIRECT_URI,
+          codeChallenge: CHALLENGE,
+          role: 'WORKER',
+          resource: `${baseUrl}/worker/mcp`,
+          expiresAt: new Date(Date.now() - 60_000),
+        },
+      });
+      const activeRequest = await db.oAuthRequest.create({
+        data: {
+          clientId: client.id,
+          redirectUri: REDIRECT_URI,
+          codeChallenge: CHALLENGE,
+          role: 'WORKER',
+          resource: `${baseUrl}/worker/mcp`,
+          expiresAt: new Date(Date.now() + 10 * 60_000),
+        },
+      });
+      const expiredHash = createHash('sha256').update('expired-refresh-token').digest('hex');
+      await db.refreshToken.create({
+        data: {
+          grantId: worker.grantId,
+          hash: expiredHash,
+          expiresAt: new Date(Date.now() - 60_000),
+        },
+      });
+
+      const oauth = app.get(OAuthService);
+      await oauth.deleteExpired();
+
+      expect(await db.oAuthRequest.findUnique({ where: { id: expiredRequest.id } })).toBeNull();
+      expect(
+        await db.oAuthRequest.findUnique({ where: { id: activeRequest.id } }),
+      ).not.toBeNull();
+      expect(await db.refreshToken.findUnique({ where: { hash: expiredHash } })).toBeNull();
+      expect(
+        await db.refreshToken.findUnique({
+          where: { hash: createHash('sha256').update(worker.refreshToken).digest('hex') },
+        }),
+      ).not.toBeNull();
+    } finally {
+      await db.$disconnect();
+    }
   });
 });
 

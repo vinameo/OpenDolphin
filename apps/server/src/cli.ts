@@ -177,6 +177,46 @@ async function addProject(io: CliIo, args: string[]): Promise<void> {
   }
 }
 
+async function listGrants(io: CliIo, args: string[]): Promise<void> {
+  if (args.length > 0) throw new CliError('Usage: grant:list');
+  const db = createPrismaClient(parseDatabaseUrl(io.env));
+  try {
+    const grants = await db.oAuthGrant.findMany({
+      include: { user: true, client: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    for (const grant of grants) {
+      const status = grant.revokedAt ? `revoked ${grant.revokedAt.toISOString()}` : 'active';
+      io.stdout.write(
+        `${grant.id}\t${grant.user.username}\t${grant.client.name}\t${grant.role}\t${grant.resource}\t${status}\n`,
+      );
+    }
+  } finally {
+    await db.$disconnect();
+  }
+}
+
+async function revokeGrant(io: CliIo, args: string[]): Promise<void> {
+  const [grantId, ...rest] = args;
+  if (!grantId || rest.length > 0) throw new CliError('Usage: grant:revoke <grant-id>');
+  const db = createPrismaClient(parseDatabaseUrl(io.env));
+  try {
+    const grant = await db.oAuthGrant.findUnique({ where: { id: grantId } });
+    if (!grant) throw new CliError(`Grant not found: ${grantId}`);
+    if (grant.revokedAt) {
+      io.stdout.write(`Grant ${grantId} is already revoked\n`);
+      return;
+    }
+    await db.oAuthGrant.update({
+      where: { id: grantId },
+      data: { revokedAt: new Date() },
+    });
+    io.stdout.write(`Revoked grant ${grantId}\n`);
+  } finally {
+    await db.$disconnect();
+  }
+}
+
 async function backup(io: CliIo): Promise<void> {
   const destination = backupDatabase(parseDatabaseUrl(io.env));
   io.stdout.write(`Backup written to ${destination}\n`);
@@ -193,12 +233,14 @@ export async function runCli(argv: string[], io: Partial<CliIo> = {}): Promise<n
   try {
     if (command === 'user:set') await setUser(resolved, args);
     else if (command === 'project:add') await addProject(resolved, args);
+    else if (command === 'grant:list') await listGrants(resolved, args);
+    else if (command === 'grant:revoke') await revokeGrant(resolved, args);
     else if (command === 'db:backup') {
       if (args.length > 0) throw new CliError('Usage: db:backup');
       await backup(resolved);
     } else {
       throw new CliError(
-        'Usage: cli.js <user:set <username> | project:add <repo-url> --base <branch> --merge <branch> | db:backup>',
+        'Usage: cli.js <user:set <username> | project:add <repo-url> --base <branch> --merge <branch> | grant:list | grant:revoke <grant-id> | db:backup>',
       );
     }
     return 0;
