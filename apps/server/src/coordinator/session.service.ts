@@ -1,9 +1,23 @@
-import { Injectable } from '@nestjs/common';
-import { Prisma } from '../generated/prisma/client.js';
-import type { ChangeSession, ChangeState } from '../generated/prisma/client.js';
+import { Inject, Injectable } from '@nestjs/common';
+import { ENV, type Env } from '../config/env.js';
+import { Prisma, type PrismaClient } from '../generated/prisma/client.js';
+import type {
+  AgentInstance,
+  AgentRole,
+  ChangeSession,
+  ChangeState,
+} from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { GitState } from './git-state.js';
 import { stateFromGitEvent } from './git-state.js';
+import {
+  acquireChange,
+  fallbackReleaseState,
+  HOLDING_STATES,
+  isHoldingState,
+  leaseExpired,
+  type AcquireOutcome,
+} from './session-claims.js';
 import {
   serializeEvent,
   serializeSession,
@@ -65,9 +79,176 @@ export function isUnfinishedState(state: ChangeState): boolean {
   return state !== 'DONE' && state !== 'DROPPED';
 }
 
+export type { AcquireOutcome };
+export type HeartbeatOutcome =
+  | { ok: true; leaseExpiresAt: Date }
+  | { ok: false; code: 'LEASE_LOST' };
+
+export type ReleaseOutcome =
+  | { ok: true; session: ChangeSession }
+  | { ok: false; code: 'LEASE_LOST' | 'INVALID_TRANSITION'; currentState?: ChangeState };
+
+export async function releaseChangeSession(
+  db: PrismaClient,
+  sessionId: string,
+  actorAgentId: string | null,
+  reason?: string,
+): Promise<ReleaseOutcome> {
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const now = new Date();
+    const session = await db.changeSession.findUnique({ where: { id: sessionId } });
+    if (!session) {
+      return { ok: false, code: 'LEASE_LOST' };
+    }
+    if (actorAgentId !== null && session.holderId !== actorAgentId) {
+      return { ok: false, code: 'LEASE_LOST' };
+    }
+    if (!isHoldingState(session.state)) {
+      return { ok: false, code: 'INVALID_TRANSITION', currentState: session.state };
+    }
+
+    const lastAcquire = await db.sessionEvent.findFirst({
+      where: { sessionId, event: 'ACQUIRED', fromState: { not: null } },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    });
+    const targetState = lastAcquire?.fromState ?? fallbackReleaseState(session.state);
+    if (targetState === null) {
+      return { ok: false, code: 'INVALID_TRANSITION', currentState: session.state };
+    }
+
+    const applied = await db.$transaction(async (tx) => {
+      const { count } = await tx.changeSession.updateMany({
+        where: { id: session.id, version: session.version },
+        data: {
+          state: targetState,
+          holderId: null,
+          leaseExpiresAt: null,
+          readyAt: now,
+          version: { increment: 1 },
+        },
+      });
+      if (count !== 1) return false;
+      await tx.sessionEvent.create({
+        data: {
+          sessionId: session.id,
+          event: 'LEASE_RELEASED',
+          fromState: session.state,
+          toState: targetState,
+          round: session.round,
+          commitSha: session.expectedSha,
+          reportFile: session.reportFile,
+          summary: reason ?? null,
+          agentId: actorAgentId,
+        },
+      });
+      return true;
+    });
+    if (applied) {
+      return {
+        ok: true,
+        session: {
+          ...session,
+          state: targetState,
+          holderId: null,
+          leaseExpiresAt: null,
+          readyAt: now,
+          version: session.version + 1,
+        },
+      };
+    }
+  }
+  throw new Error(`Could not release session ${sessionId} after 20 attempts`);
+}
+
 @Injectable()
 export class SessionService {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly leaseMs: number;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    @Inject(ENV) env: Env,
+  ) {
+    this.leaseMs = env.LEASE_MINUTES * 60 * 1000;
+  }
+
+  private leaseFrom(now: Date): Date {
+    return new Date(now.getTime() + this.leaseMs);
+  }
+
+  /** Renews every lease this agent still actively holds. Expired leases are not revived. */
+  async renewLeasesForAgent(agentId: string): Promise<void> {
+    const now = new Date();
+    const held = await this.prisma.changeSession.findMany({
+      where: {
+        holderId: agentId,
+        state: { in: HOLDING_STATES },
+        leaseExpiresAt: { gt: now },
+      },
+      select: { id: true },
+    });
+    for (const { id } of held) {
+      for (let attempt = 0; attempt < 20; attempt++) {
+        const currentNow = new Date();
+        const current = await this.prisma.changeSession.findUnique({ where: { id } });
+        if (!current) break;
+        if (
+          current.holderId !== agentId ||
+          !isHoldingState(current.state) ||
+          leaseExpired(current, currentNow)
+        ) {
+          break;
+        }
+        const { count } = await this.prisma.changeSession.updateMany({
+          where: { id: current.id, version: current.version },
+          data: { leaseExpiresAt: this.leaseFrom(currentNow), version: { increment: 1 } },
+        });
+        if (count === 1) break;
+      }
+    }
+  }
+
+  async acquire(
+    agent: AgentInstance,
+    role: AgentRole,
+    changeName: string | undefined,
+  ): Promise<AcquireOutcome> {
+    return acquireChange(this.prisma, agent, role, changeName, this.leaseMs);
+  }
+
+  async heartbeat(agent: AgentInstance, changeName: string): Promise<HeartbeatOutcome> {
+    if (agent.projectId === null) return { ok: false, code: 'LEASE_LOST' };
+    const projectId = agent.projectId;
+
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const now = new Date();
+      const session = await this.prisma.changeSession.findUnique({
+        where: { projectId_changeName: { projectId, changeName } },
+      });
+      if (
+        !session ||
+        session.holderId !== agent.id ||
+        !isHoldingState(session.state) ||
+        leaseExpired(session, now)
+      ) {
+        return { ok: false, code: 'LEASE_LOST' };
+      }
+      const leaseExpiresAt = this.leaseFrom(now);
+      const { count } = await this.prisma.changeSession.updateMany({
+        where: { id: session.id, version: session.version },
+        data: { leaseExpiresAt, version: { increment: 1 } },
+      });
+      if (count === 1) return { ok: true, leaseExpiresAt };
+    }
+    throw new Error(`Could not renew lease for ${changeName} after 20 attempts`);
+  }
+
+  async release(
+    sessionId: string,
+    actorAgentId: string | null,
+    reason?: string,
+  ): Promise<ReleaseOutcome> {
+    return releaseChangeSession(this.prisma, sessionId, actorAgentId, reason);
+  }
 
   async syncFromGit(projectId: string, agentId: string, git: GitState): Promise<SyncResult> {
     const targetState = stateFromGitEvent(git.event);

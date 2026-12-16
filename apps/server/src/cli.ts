@@ -1,6 +1,7 @@
 import { pathToFileURL } from 'node:url';
 import argon2 from 'argon2';
 import { parseDatabaseUrl } from './config/env.js';
+import { releaseChangeSession } from './coordinator/session.service.js';
 import { createPrismaClient } from './prisma/client.js';
 import { Prisma } from './generated/prisma/client.js';
 import { backupDatabase } from './prisma/backup.js';
@@ -255,6 +256,31 @@ async function listSessions(io: CliIo, args: string[]): Promise<void> {
   }
 }
 
+async function releaseSession(io: CliIo, args: string[]): Promise<void> {
+  const [projectSlug, changeName, ...rest] = args;
+  if (!projectSlug || !changeName || rest.length > 0) {
+    throw new CliError('Usage: session:release <slug> <change>');
+  }
+  const db = createPrismaClient(parseDatabaseUrl(io.env));
+  try {
+    const project = await db.project.findUnique({ where: { slug: projectSlug } });
+    if (!project) throw new CliError(`Project not found: ${projectSlug}`);
+    const session = await db.changeSession.findUnique({
+      where: { projectId_changeName: { projectId: project.id, changeName } },
+    });
+    if (!session) throw new CliError(`Session not found: ${projectSlug} ${changeName}`);
+    const outcome = await releaseChangeSession(db, session.id, null);
+    if (!outcome.ok) {
+      throw new CliError(
+        `Cannot release ${changeName}: ${outcome.code}${outcome.currentState ? ` (${outcome.currentState})` : ''}`,
+      );
+    }
+    io.stdout.write(`Released ${projectSlug} ${changeName} to ${outcome.session.state}\n`);
+  } finally {
+    await db.$disconnect();
+  }
+}
+
 async function backup(io: CliIo): Promise<void> {
   const destination = backupDatabase(parseDatabaseUrl(io.env));
   io.stdout.write(`Backup written to ${destination}\n`);
@@ -272,6 +298,7 @@ export async function runCli(argv: string[], io: Partial<CliIo> = {}): Promise<n
     if (command === 'user:set') await setUser(resolved, args);
     else if (command === 'project:add') await addProject(resolved, args);
     else if (command === 'session:list') await listSessions(resolved, args);
+    else if (command === 'session:release') await releaseSession(resolved, args);
     else if (command === 'grant:list') await listGrants(resolved, args);
     else if (command === 'grant:revoke') await revokeGrant(resolved, args);
     else if (command === 'db:backup') {
@@ -279,7 +306,7 @@ export async function runCli(argv: string[], io: Partial<CliIo> = {}): Promise<n
       await backup(resolved);
     } else {
       throw new CliError(
-        'Usage: cli.js <user:set <username> | project:add <repo-url> --base <branch> --merge <branch> | session:list [--project <slug>] | grant:list | grant:revoke <grant-id> | db:backup>',
+        'Usage: cli.js <user:set <username> | project:add <repo-url> --base <branch> --merge <branch> | session:list [--project <slug>] | session:release <slug> <change> | grant:list | grant:revoke <grant-id> | db:backup>',
       );
     }
     return 0;

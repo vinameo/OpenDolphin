@@ -92,6 +92,11 @@ Luôn có `changeName`. Cùng cách khóa, theo bảng:
 | `BUILDING`, `FIXING` | Chính mình đang giữ, hoặc lease hết hạn | Giữ nguyên, gia hạn |
 | Khác | — | `claimed: false` kèm trạng thái |
 
+**Bổ sung so với spec, ghi khi làm ticket 10:**
+
+- Mỗi lần nhận việc làm đổi trạng thái phải ghi `SessionEvent` loại `ACQUIRED` kèm `fromState`, vì `RELEASE` cần biết `FIXING` đến từ `CHANGES_REQUESTED` hay `OWNER_FEEDBACK`.
+- Trạng thái đang giữ nhưng không có người giữ (`holderId` trống) được coi như lease đã hết hạn, cho cả Worker và Reviewer.
+
 ### Bàn giao
 
 1. `dedupeKey = sessionId:event:round:commitSha` đã có: trả kết quả hiện tại, không báo lỗi. Đây là trường hợp mất response rồi gọi lại.

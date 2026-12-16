@@ -1,18 +1,25 @@
 import { Injectable } from '@nestjs/common';
-import type { AgentInstance } from '../../generated/prisma/client.js';
+import type { AgentInstance, AgentRole } from '../../generated/prisma/client.js';
+import { SessionService } from '../../coordinator/session.service.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { toolError } from './tool-result.js';
 
 export type AgentLookup =
-  | { ok: true; agent: AgentInstance }
+  | { ok: true; agent: AgentInstance; role: AgentRole }
   | { ok: false; error: ReturnType<typeof toolError> };
 
 @Injectable()
 export class AgentContextService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly sessions: SessionService,
+  ) {}
 
   async requireAgent(agentId: string, grantId: string): Promise<AgentLookup> {
-    const agent = await this.prisma.agentInstance.findUnique({ where: { id: agentId } });
+    const agent = await this.prisma.agentInstance.findUnique({
+      where: { id: agentId },
+      include: { grant: { select: { role: true } } },
+    });
     if (!agent || agent.grantId !== grantId) {
       return {
         ok: false,
@@ -28,6 +35,7 @@ export class AgentContextService {
       where: { id: grantId },
       data: { lastSeenAt: now },
     });
-    return { ok: true, agent };
+    await this.sessions.renewLeasesForAgent(agent.id);
+    return { ok: true, agent, role: agent.grant.role };
   }
 }

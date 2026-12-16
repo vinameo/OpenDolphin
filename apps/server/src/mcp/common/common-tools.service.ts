@@ -4,8 +4,8 @@ import type { CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { ENV, type Env } from '../../config/env.js';
 import { CHANGE_NAME_PATTERN, gitStateSchema } from '../../coordinator/git-state.js';
-import { SessionService } from '../../coordinator/session.service.js';
-import { serializeSession } from '../../coordinator/session-view.js';
+import { SessionService, type AcquireOutcome } from '../../coordinator/session.service.js';
+import { serializeSession, untrustedText } from '../../coordinator/session-view.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import {
@@ -30,6 +30,45 @@ const statusSchema = z.object({
   changeName: z.string().regex(CHANGE_NAME_PATTERN).max(100).optional(),
   history: z.boolean().optional(),
 });
+
+const changeNameSchema = z.string().regex(CHANGE_NAME_PATTERN).max(100);
+
+const acquireSchema = z.object({
+  agentId: z.string().min(1),
+  changeName: changeNameSchema.optional(),
+});
+
+const heartbeatSchema = z.object({
+  agentId: z.string().min(1),
+  changeName: changeNameSchema,
+  note: z.string().max(1000).optional(),
+});
+
+const controlSchema = z.object({
+  agentId: z.string().min(1),
+  changeName: changeNameSchema,
+  action: z.enum(['RELEASE', 'BLOCK', 'RESUME', 'DROP']),
+  reason: z.string().min(1).max(1000),
+});
+
+function acquirePayload(outcome: AcquireOutcome): Record<string, unknown> {
+  if (!outcome.session) return { claimed: false };
+  const session = outcome.session;
+  const leaseExpiresAt = outcome.claimed
+    ? outcome.leaseExpiresAt
+    : session.leaseExpiresAt;
+  return {
+    claimed: outcome.claimed,
+    changeName: session.changeName,
+    branch: session.branch,
+    state: session.state,
+    round: session.round,
+    expectedSha: session.expectedSha,
+    reportFile: session.reportFile,
+    summary: session.summary === null ? null : untrustedText(session.summary),
+    leaseExpiresAt: leaseExpiresAt ? leaseExpiresAt.toISOString() : null,
+  };
+}
 
 @Injectable()
 export class CommonToolsService {
@@ -154,5 +193,87 @@ export class CommonToolsService {
     if (!lookup.ok) return lookup.error;
 
     return this.sessions.status(lookup.agent.id, input.changeName, input.history ?? false);
+  }
+
+  @Tool({
+    name: 'dolphin_acquire',
+    description: 'Claim the next change that is ready for this agent',
+    inputSchema: acquireSchema,
+  })
+  async acquire(
+    input: z.infer<typeof acquireSchema>,
+    ctx: McpContext,
+  ): Promise<Record<string, unknown> | CallToolResult> {
+    const grantId = grantIdFromContext(ctx);
+    const lookup = await this.agentContext.requireAgent(input.agentId, grantId);
+    if (!lookup.ok) return lookup.error;
+    if (lookup.role === 'WORKER' && input.changeName === undefined) {
+      return toolError('INVALID_ARGUMENT', 'changeName is required for Worker');
+    }
+
+    const outcome = await this.sessions.acquire(lookup.agent, lookup.role, input.changeName);
+    return acquirePayload(outcome);
+  }
+
+  @Tool({
+    name: 'dolphin_heartbeat',
+    description: 'Renew the lease on the change this agent is holding',
+    inputSchema: heartbeatSchema,
+  })
+  async heartbeat(
+    input: z.infer<typeof heartbeatSchema>,
+    ctx: McpContext,
+  ): Promise<Record<string, unknown> | CallToolResult> {
+    const grantId = grantIdFromContext(ctx);
+    const lookup = await this.agentContext.requireAgent(input.agentId, grantId);
+    if (!lookup.ok) return lookup.error;
+
+    const outcome = await this.sessions.heartbeat(lookup.agent, input.changeName);
+    if (!outcome.ok) {
+      return toolError('LEASE_LOST', 'This agent no longer holds the change');
+    }
+    return { leaseExpiresAt: outcome.leaseExpiresAt.toISOString() };
+  }
+
+  @Tool({
+    name: 'dolphin_control',
+    description: 'Release or otherwise control the change this agent is holding',
+    inputSchema: controlSchema,
+  })
+  async control(
+    input: z.infer<typeof controlSchema>,
+    ctx: McpContext,
+  ): Promise<Record<string, unknown> | CallToolResult> {
+    const grantId = grantIdFromContext(ctx);
+    const lookup = await this.agentContext.requireAgent(input.agentId, grantId);
+    if (!lookup.ok) return lookup.error;
+    if (input.action !== 'RELEASE') {
+      return toolError('INVALID_ARGUMENT', `Action ${input.action} is not supported yet`);
+    }
+
+    const projectId = lookup.agent.projectId;
+    if (projectId === null) {
+      return toolError('INVALID_ARGUMENT', 'Agent has no project');
+    }
+    const session = await this.prisma.changeSession.findUnique({
+      where: { projectId_changeName: { projectId, changeName: input.changeName } },
+      select: { id: true },
+    });
+    if (!session) {
+      return toolError('INVALID_ARGUMENT', `Change ${input.changeName} does not exist`);
+    }
+
+    const outcome = await this.sessions.release(session.id, lookup.agent.id, input.reason);
+    if (!outcome.ok) {
+      if (outcome.code === 'LEASE_LOST') {
+        return toolError('LEASE_LOST', 'This agent no longer holds the change');
+      }
+      return toolError(
+        'INVALID_TRANSITION',
+        'This change is not held by anyone',
+        outcome.currentState,
+      );
+    }
+    return { changeName: outcome.session.changeName, state: outcome.session.state };
   }
 }
