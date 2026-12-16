@@ -10,6 +10,7 @@ import {
   roleView,
   type Role,
 } from './view-model';
+import { AdminLoginPage, DashboardPage } from './AdminPages';
 
 interface RequestInfo {
   clientName: string;
@@ -305,6 +306,9 @@ function ConsentPage() {
 
 export function App() {
   const path = window.location.pathname;
+  if (path === '/login') return <AdminLoginPage />;
+  if (path === '/') return <DashboardPage />;
+
   let content: ReactNode;
   if (path === '/connect/login') content = <LoginPage />;
   else if (path === '/connect/consent') content = <ConsentPage />;

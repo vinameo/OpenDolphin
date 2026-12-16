@@ -15,6 +15,11 @@ const cwd = new URL('..', import.meta.url).pathname;
 const docker = (...args) => execFileSync('docker', args, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const compose = (...args) => docker('compose', ...args);
 const status = async (path, init) => (await fetch(base + path, init)).status;
+const cliWithInput = (input, ...args) => execFileSync(
+  'docker',
+  ['compose', 'exec', '-T', 'server', 'node', 'dist/cli.js', ...args],
+  { cwd, env, encoding: 'utf8', input },
+);
 
 before(() => {
   compose('down', '--volumes', '--remove-orphans');
@@ -117,6 +122,66 @@ test('Nginx finds the server again after its container gets another address', as
   } finally {
     docker('rm', '-f', squatter);
   }
+});
+
+test('Admin signs in through Nginx, reads the overview and releases a stuck change', async () => {
+  const password = 'test-admin-password-123';
+  const created = cliWithInput(`${password}\n`, 'user:set', 'admin');
+  assert.match(created, /Created user admin/);
+
+  const seedScript = `import { PrismaBetterSqlite3 } from '@prisma/adapter-better-sqlite3';
+import { PrismaClient } from './dist/generated/prisma/client.js';
+const prisma = new PrismaClient({ adapter: new PrismaBetterSqlite3({ url: 'file:/data/opendolphin.db', timeout: 5000 }) });
+try {
+  const user = await prisma.user.findUniqueOrThrow({ where: { username: 'admin' } });
+  const project = await prisma.project.create({ data: { slug: 'demo', name: 'Demo', normalizedRepo: 'github.com/example/demo', baseBranch: 'develop', mergeBranch: 'uat' } });
+  const client = await prisma.oAuthClient.create({ data: { name: 'Antigravity', redirectUris: ['https://antigravity.google/oauth-callback'] } });
+  const grant = await prisma.oAuthGrant.create({ data: { userId: user.id, clientId: client.id, role: 'WORKER', resource: '${base}/worker/mcp' } });
+  const agent = await prisma.agentInstance.create({ data: { grantId: grant.id, projectId: project.id, hostname: 'dev-machine', workspace: '/work/demo', lastSeenAt: new Date(Date.now() - 30 * 60 * 1000) } });
+  const session = await prisma.changeSession.create({ data: { projectId: project.id, changeName: '0001-demo', branch: 'change/0001-demo', state: 'BUILDING', round: 1, expectedSha: 'a'.repeat(40), holderId: agent.id, leaseExpiresAt: new Date(Date.now() - 60 * 1000), readyAt: new Date(Date.now() - 3 * 60 * 60 * 1000) } });
+  await prisma.sessionEvent.create({ data: { sessionId: session.id, event: 'ACQUIRED', fromState: 'READY_TO_BUILD', toState: 'BUILDING', round: 1, commitSha: 'a'.repeat(40), agentId: agent.id } });
+  console.log(JSON.stringify({ sessionId: session.id, agentId: agent.id }));
+} finally { await prisma.$disconnect(); }`;
+  const seededOutput = compose(
+    'exec', '-T', 'server', 'node', '--input-type=module', '-e', seedScript,
+  ).trim();
+  const seeded = JSON.parse(seededOutput.split('\n').at(-1));
+
+  const login = await fetch(`${base}/api/admin/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: base, 'Sec-Fetch-Site': 'same-origin' },
+    body: JSON.stringify({ username: 'admin', password }),
+  });
+  assert.equal(login.status, 200);
+  const setCookie = login.headers.getSetCookie().find((value) => value.startsWith('dolphin_admin='));
+  assert.ok(setCookie, 'missing dolphin_admin cookie');
+  const cookie = setCookie.split(';')[0];
+
+  const overviewResponse = await fetch(`${base}/api/admin/overview`, { headers: { Cookie: cookie } });
+  assert.equal(overviewResponse.status, 200);
+  const overview = await overviewResponse.json();
+  const stuck = overview.sessions.find((item) => item.id === seeded.sessionId);
+  assert.ok(stuck, 'seeded change is missing from overview');
+  assert.equal(stuck.state, 'BUILDING');
+  assert.equal(stuck.holder.agentId, seeded.agentId);
+
+  const release = await fetch(`${base}/api/admin/sessions/${seeded.sessionId}/release`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: base,
+      Cookie: cookie,
+      'Sec-Fetch-Site': 'same-origin',
+    },
+    body: JSON.stringify({
+      expected: { state: 'BUILDING', round: 1, holderId: seeded.agentId },
+    }),
+  });
+  assert.equal(release.status, 200);
+  const released = await release.json();
+  assert.equal(released.session.state, 'READY_TO_BUILD');
+  assert.equal(released.session.holder, null);
+  assert.equal(released.session.leaseExpiresAt, null);
 });
 
 test('SIGTERM stops the server at once', () => {
