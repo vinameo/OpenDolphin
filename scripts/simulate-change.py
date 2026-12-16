@@ -74,6 +74,9 @@ folder = "~/Dev/Demo"
 agent = "reviewer-a"
 tool = "Reviewer"
 folder = "~/Dev/Demo-Review"
+
+[dolphin]
+enabled = false
 """
 
 
@@ -573,6 +576,7 @@ def make_workflow_commit(tmp: Path, url: str) -> None:
     git(tmp, "clone", "-q", url, str(seed))
     configure_repo(seed)
     write_file(seed, "openspec/workflow.toml", WORKFLOW)
+    write_file(seed, "openspec/scripts/dolphin.py", DOLPHIN.read_text(encoding="utf-8"))
     git(seed, "add", "-A")
     git(seed, "commit", "-q", "-m", "install kit config")
     git(seed, "push", "-q", "origin", "main")

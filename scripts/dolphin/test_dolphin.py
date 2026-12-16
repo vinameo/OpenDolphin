@@ -87,6 +87,9 @@ folder = "~/Dev/Demo"
 agent = "reviewer-a"
 tool = "Reviewer"
 folder = "~/Dev/Demo-Review"
+
+[dolphin]
+enabled = false
 """
 
 PROPOSAL = "# greet-staff\n\n**Risk:** 3/10\n**Approved:** 2026-01-01\n"
@@ -107,6 +110,7 @@ class Project:
         git(tmp, "clone", "-q", str(self.remote), str(seed))
         self.configure(seed)
         write_file(seed, "openspec/workflow.toml", WORKFLOW)
+        write_file(seed, "openspec/scripts/dolphin.py", "#!/usr/bin/env python3\n")
         add_commit(seed, "install kit config")
         git(seed, "push", "-q", "origin", "main")
         git(seed, "push", "-q", "origin", "main:refs/heads/develop")
@@ -303,6 +307,46 @@ class GitCommandTests(DolphinCase):
         p = self.run_dolphin(project.coder, "handoff", "design-greet")
         self.assertEqual(p.returncode, 3)
         self.assertIn("which the coder does not hand over", p.stderr)
+
+    def test_acquire_rejects_branch_missing_script_before_switching(self):
+        project = self.project()
+        branch = "change/0001-greet-staff"
+        project.checkout(project.coder, "main")
+        git(project.coder, "switch", "-q", "-c", branch, "origin/main")
+        git(project.coder, "rm", "-q", "openspec/scripts/dolphin.py")
+        add_commit(project.coder, "greet-staff: branch from before the kit")
+        git(project.coder, "push", "-q", "origin", branch)
+        tip = git_out(project.coder, "rev-parse", f"origin/{branch}")
+        git(project.coder, "switch", "-q", "main")
+
+        p = self.run_dolphin(project.coder, "acquire", "greet-staff", "--sha", tip)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("openspec/scripts/dolphin.py", p.stderr)
+        self.assertNotIn("[dolphin]", p.stderr)
+        self.assertIn("origin/main", p.stderr)
+        self.assertIn("push", p.stderr)
+        self.assertIn("acquire", p.stderr)
+        self.assertEqual(git_out(project.coder, "rev-parse", "--abbrev-ref", "HEAD"), "main")
+
+    def test_acquire_rejects_branch_missing_dolphin_section_before_switching(self):
+        project = self.project()
+        branch = "change/0001-greet-staff"
+        project.checkout(project.coder, "main")
+        git(project.coder, "switch", "-q", "-c", branch, "origin/main")
+        write_file(project.coder, "openspec/workflow.toml", WORKFLOW.replace("[dolphin]\nenabled = false\n", ""))
+        add_commit(project.coder, "greet-staff: branch without [dolphin]")
+        git(project.coder, "push", "-q", "origin", branch)
+        tip = git_out(project.coder, "rev-parse", f"origin/{branch}")
+        git(project.coder, "switch", "-q", "main")
+
+        p = self.run_dolphin(project.coder, "acquire", "greet-staff", "--sha", tip)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("[dolphin] in openspec/workflow.toml", p.stderr)
+        self.assertNotIn("openspec/scripts/dolphin.py", p.stderr)
+        self.assertIn("origin/main", p.stderr)
+        self.assertIn("push", p.stderr)
+        self.assertIn("acquire", p.stderr)
+        self.assertEqual(git_out(project.coder, "rev-parse", "--abbrev-ref", "HEAD"), "main")
 
     def test_unpushed_commit_is_rejected_and_kept_on_acquire(self):
         project = self.project()

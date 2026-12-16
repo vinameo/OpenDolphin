@@ -23,6 +23,7 @@ import re
 import subprocess
 import sys
 import time
+import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -260,6 +261,19 @@ def main() -> int:
             die(1, "--sha must be a full 40-character commit id")
         if run("cat-file", "-e", f"{args.sha}^{{commit}}").returncode or not is_ancestor(args.sha, upstream):
             die(2, f"{args.sha[:8]} is not in {upstream}: the branch was rewritten or the server is wrong. Stop")
+        missing = []
+        if run("cat-file", "-e", f"{upstream}:openspec/scripts/dolphin.py").returncode != 0:
+            missing.append("openspec/scripts/dolphin.py")
+        toml = show(upstream, "openspec/workflow.toml")
+        try:
+            if not toml or "dolphin" not in tomllib.loads(toml):
+                missing.append("[dolphin] in openspec/workflow.toml")
+        except tomllib.TOMLDecodeError:
+            missing.append("[dolphin] in openspec/workflow.toml")
+        if missing:
+            die(2, f"{upstream} is missing the OpenDolphin kit: {', '.join(missing)}. "
+                   f"Merge {cfg.remote}/{cfg.base} into {branch}, push {branch}, then run dolphin.py acquire again. "
+                   "Nothing was touched")
         git("switch", "--quiet", branch)
         git("merge", "--quiet", "--ff-only", upstream)
         if git("rev-parse", "HEAD") != tip:
