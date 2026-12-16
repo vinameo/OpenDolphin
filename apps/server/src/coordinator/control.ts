@@ -124,6 +124,12 @@ export async function controlChange(
         return true;
       });
       if (applied) {
+        hooks.onChange?.({
+          projectId,
+          changeName,
+          state: 'BLOCKED',
+          version: session.version + 1,
+        });
         hooks.onOwnerNotify?.({
           projectId,
           changeName,
@@ -189,6 +195,12 @@ export async function controlChange(
         return true;
       });
       if (applied) {
+        hooks.onChange?.({
+          projectId,
+          changeName,
+          state: target,
+          version: session.version + 1,
+        });
         if (isOwnerNotifyState(target)) {
           hooks.onOwnerNotify?.({
             projectId,
@@ -238,7 +250,15 @@ export async function controlChange(
       });
       return true;
     });
-    if (applied) return { ok: true, state: 'DROPPED' };
+    if (applied) {
+      hooks.onChange?.({
+        projectId,
+        changeName,
+        state: 'DROPPED',
+        version: session.version + 1,
+      });
+      return { ok: true, state: 'DROPPED' };
+    }
   }
 
   throw new Error(`Could not ${action} ${changeName} after 20 attempts`);

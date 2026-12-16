@@ -258,6 +258,13 @@ export async function handoffChange(
     }
     if (!applied) continue;
 
+    hooks.onChange?.({
+      projectId,
+      changeName: input.changeName,
+      state: nextState,
+      version: session.version + 1,
+    });
+
     if (stateChanged && isOwnerNotifyState(nextState)) {
       hooks.onOwnerNotify?.({
         projectId,

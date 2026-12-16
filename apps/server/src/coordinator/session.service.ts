@@ -15,6 +15,7 @@ import {
   type ControlAction,
   type ControlOutcome,
 } from './control.js';
+import { ChangeEventBus, type ChangeChanged } from './change-event-bus.js';
 import type { GitState } from './git-state.js';
 import { stateFromGitEvent } from './git-state.js';
 import {
@@ -106,6 +107,7 @@ export async function releaseChangeSession(
   sessionId: string,
   actorAgentId: string | null,
   reason?: string,
+  onChange?: (event: ChangeChanged) => void,
 ): Promise<ReleaseOutcome> {
   for (let attempt = 0; attempt < 20; attempt++) {
     const now = new Date();
@@ -157,6 +159,12 @@ export async function releaseChangeSession(
       return true;
     });
     if (applied) {
+      onChange?.({
+        projectId: session.projectId,
+        changeName: session.changeName,
+        state: targetState,
+        version: session.version + 1,
+      });
       return {
         ok: true,
         session: {
@@ -181,16 +189,18 @@ export class SessionService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationService,
+    private readonly changeBus: ChangeEventBus,
     @Inject(ENV) env: Env,
   ) {
     this.leaseMs = env.LEASE_MINUTES * 60 * 1000;
     this.stopRuleRounds = env.STOP_RULE_ROUNDS;
   }
 
-  private ownerNotifyHooks() {
+  private coordinatorHooks() {
     return {
       onOwnerNotify: (event: Parameters<NotificationService['notifyOwner']>[0]) =>
         this.notifications.notifyOwner(event),
+      onChange: (event: ChangeChanged) => this.changeBus.publish(event),
     };
   }
 
@@ -235,7 +245,9 @@ export class SessionService {
     role: AgentRole,
     changeName: string | undefined,
   ): Promise<AcquireOutcome> {
-    return acquireChange(this.prisma, agent, role, changeName, this.leaseMs);
+    return acquireChange(this.prisma, agent, role, changeName, this.leaseMs, {
+      onChange: (event) => this.changeBus.publish(event),
+    });
   }
 
   async heartbeat(agent: AgentInstance, changeName: string): Promise<HeartbeatOutcome> {
@@ -270,7 +282,9 @@ export class SessionService {
     actorAgentId: string | null,
     reason?: string,
   ): Promise<ReleaseOutcome> {
-    return releaseChangeSession(this.prisma, sessionId, actorAgentId, reason);
+    return releaseChangeSession(this.prisma, sessionId, actorAgentId, reason, (event) =>
+      this.changeBus.publish(event),
+    );
   }
 
   async handoff(
@@ -284,7 +298,7 @@ export class SessionService {
       role,
       input,
       this.stopRuleRounds,
-      this.ownerNotifyHooks(),
+      this.coordinatorHooks(),
     );
   }
 
@@ -302,7 +316,7 @@ export class SessionService {
       changeName,
       action,
       reason,
-      this.ownerNotifyHooks(),
+      this.coordinatorHooks(),
     );
   }
 
@@ -344,6 +358,12 @@ export class SessionService {
             });
             return session;
           });
+          this.changeBus.publish({
+            projectId,
+            changeName: created.changeName,
+            state: created.state,
+            version: created.version,
+          });
           if (isOwnerNotifyState(targetState)) {
             this.notifications.notifyOwner({
               projectId,
@@ -377,6 +397,12 @@ export class SessionService {
           },
         });
         if (count !== 1) continue;
+        this.changeBus.publish({
+          projectId,
+          changeName: existing.changeName,
+          state: existing.state,
+          version: existing.version + 1,
+        });
         const updated = await this.prisma.changeSession.findUniqueOrThrow({
           where: { id: existing.id },
           include: { holder: true },
@@ -453,6 +479,13 @@ export class SessionService {
       });
 
       if (!applied) continue;
+
+      this.changeBus.publish({
+        projectId,
+        changeName: existing.changeName,
+        state: targetState,
+        version: existing.version + 1,
+      });
 
       if (stateChanged && isOwnerNotifyState(targetState)) {
         this.notifications.notifyOwner({

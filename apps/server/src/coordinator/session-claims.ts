@@ -5,6 +5,11 @@ import type {
   ChangeSession,
   ChangeState,
 } from '../generated/prisma/client.js';
+import type { ChangeChanged } from './change-event-bus.js';
+
+export interface ChangeHooks {
+  onChange?: (event: ChangeChanged) => void;
+}
 
 export const HOLDING_STATES: ChangeState[] = ['BUILDING', 'FIXING', 'REVIEWING'];
 
@@ -41,14 +46,15 @@ export async function acquireChange(
   role: AgentRole,
   changeName: string | undefined,
   leaseMs: number,
+  hooks: ChangeHooks = {},
 ): Promise<AcquireOutcome> {
   if (role === 'WORKER') {
     if (changeName === undefined) {
       throw new Error('Worker acquire requires changeName');
     }
-    return acquireWorker(db, agent, changeName, leaseMs);
+    return acquireWorker(db, agent, changeName, leaseMs, hooks);
   }
-  return acquireReviewer(db, agent, changeName, leaseMs);
+  return acquireReviewer(db, agent, changeName, leaseMs, hooks);
 }
 
 async function acquireWorker(
@@ -56,6 +62,7 @@ async function acquireWorker(
   agent: AgentInstance,
   changeName: string,
   leaseMs: number,
+  hooks: ChangeHooks,
 ): Promise<AcquireOutcome> {
   if (agent.projectId === null) return { claimed: false, session: null };
   const projectId = agent.projectId;
@@ -116,6 +123,13 @@ async function acquireWorker(
       return true;
     });
     if (applied) {
+      const version = session.version + 1;
+      hooks.onChange?.({
+        projectId,
+        changeName: session.changeName,
+        state: targetState,
+        version,
+      });
       return {
         claimed: true,
         session: {
@@ -124,7 +138,7 @@ async function acquireWorker(
           holderId: agent.id,
           leaseExpiresAt,
           readyAt: stateChanged ? now : session.readyAt,
-          version: session.version + 1,
+          version,
         },
         leaseExpiresAt,
       };
@@ -138,6 +152,7 @@ async function acquireReviewer(
   agent: AgentInstance,
   changeName: string | undefined,
   leaseMs: number,
+  hooks: ChangeHooks,
 ): Promise<AcquireOutcome> {
   if (agent.projectId === null) return { claimed: false, session: null };
   const projectId = agent.projectId;
@@ -218,6 +233,13 @@ async function acquireReviewer(
       return true;
     });
     if (applied) {
+      const version = candidate.version + 1;
+      hooks.onChange?.({
+        projectId,
+        changeName: candidate.changeName,
+        state: targetState,
+        version,
+      });
       return {
         claimed: true,
         session: {
@@ -226,7 +248,7 @@ async function acquireReviewer(
           holderId: agent.id,
           leaseExpiresAt,
           readyAt: stateChanged ? now : candidate.readyAt,
-          version: candidate.version + 1,
+          version,
         },
         leaseExpiresAt,
       };

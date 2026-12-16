@@ -1,4 +1,5 @@
 import type { ChangeState } from '../generated/prisma/client.js';
+import type { ChangeChanged } from '../coordinator/change-event-bus.js';
 
 export const NOTIFY_KINDS = ['none', 'ntfy', 'discord', 'slack', 'telegram'] as const;
 export type NotifyKind = (typeof NOTIFY_KINDS)[number];
@@ -20,4 +21,5 @@ export interface OwnerNotificationEvent {
 
 export interface CoordinatorHooks {
   onOwnerNotify?: (event: OwnerNotificationEvent) => void;
+  onChange?: (event: ChangeChanged) => void;
 }

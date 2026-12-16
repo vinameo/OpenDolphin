@@ -3,6 +3,12 @@ import { McpModule } from '@nestjs/mcp';
 import { AuthModule } from './auth/auth.module.js';
 import { DolphinTokenVerifier } from './auth/dolphin-token-verifier.js';
 import { ENV, type Env } from './config/env.js';
+import {
+  ChangeEventBus,
+  InMemoryChangeEventBus,
+} from './coordinator/change-event-bus.js';
+import { TurnController } from './coordinator/turn.controller.js';
+import { TurnService } from './coordinator/turn.service.js';
 import { HealthController } from './health/health.controller.js';
 import { CommonToolsModule } from './mcp/common/common-tools.module.js';
 import { NotificationsModule } from './notifications/notifications.module.js';
@@ -35,12 +41,14 @@ export class AppModule {
       module: AppModule,
       global: true,
       imports: [AuthModule, CommonToolsModule, NotificationsModule, mcpEndpoint('worker', env), mcpEndpoint('reviewer', env)],
-      controllers: [HealthController],
+      controllers: [HealthController, TurnController],
       providers: [
         PrismaService,
+        TurnService,
+        { provide: ChangeEventBus, useClass: InMemoryChangeEventBus },
         { provide: ENV, useValue: env },
       ],
-      exports: [ENV, PrismaService],
+      exports: [ENV, PrismaService, ChangeEventBus],
     };
   }
 }

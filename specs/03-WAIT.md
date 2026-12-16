@@ -40,6 +40,8 @@ Tới lượt khi:
 | Reviewer, Pinned | `READY_FOR_REVIEW`; hoặc `REVIEWING` với điều kiện lease như trên |
 | Reviewer, Pool | Có ít nhất một change như trên trong project |
 
+Reviewer Pool chỉ nhận ACTION_REQUIRED hoặc WAIT; OWNER_TURN và TERMINAL chỉ áp dụng cho change được nêu tên (Pinned) và cho Worker.
+
 `dolphin_wait` và `/api/turn` **không nhận việc**. Nhiều Reviewer cùng thức dậy vì một change là bình thường: chỉ một người `acquire` được, người còn lại chờ tiếp.
 
 ## 3. Vé chờ

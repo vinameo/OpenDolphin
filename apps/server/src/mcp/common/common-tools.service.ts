@@ -6,6 +6,8 @@ import { ENV, type Env } from '../../config/env.js';
 import { CHANGE_NAME_PATTERN, gitStateSchema } from '../../coordinator/git-state.js';
 import { SessionService, type AcquireOutcome } from '../../coordinator/session.service.js';
 import { serializeSession, untrustedText } from '../../coordinator/session-view.js';
+import { findTurn, toTurnResponse } from '../../coordinator/turn.js';
+import { createWaitTicket, WAIT_TICKET_TTL_MS } from '../../coordinator/wait-ticket.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import {
@@ -32,6 +34,11 @@ const statusSchema = z.object({
 });
 
 const changeNameSchema = z.string().regex(CHANGE_NAME_PATTERN).max(100);
+
+const waitSchema = z.object({
+  agentId: z.string().min(1),
+  changeName: changeNameSchema.optional(),
+});
 
 const acquireSchema = z.object({
   agentId: z.string().min(1),
@@ -198,6 +205,47 @@ export class CommonToolsService {
     if (!lookup.ok) return lookup.error;
 
     return this.sessions.status(lookup.agent.id, input.changeName, input.history ?? false);
+  }
+
+  @Tool({
+    name: 'dolphin_wait',
+    description: 'Return immediately what this agent should do next; issues a wait ticket when waiting',
+    inputSchema: waitSchema,
+  })
+  async wait(
+    input: z.infer<typeof waitSchema>,
+    ctx: McpContext,
+  ): Promise<Record<string, unknown> | CallToolResult> {
+    const grantId = grantIdFromContext(ctx);
+    const lookup = await this.agentContext.requireAgent(input.agentId, grantId);
+    if (!lookup.ok) return lookup.error;
+    if (lookup.role === 'WORKER' && input.changeName === undefined) {
+      return toolError('INVALID_ARGUMENT', 'changeName is required for Worker');
+    }
+
+    const waitChangeName = input.changeName ?? null;
+    const snapshot = await findTurn(
+      this.prisma,
+      { id: lookup.agent.id, projectId: lookup.agent.projectId },
+      lookup.role,
+      waitChangeName,
+      new Date(),
+    );
+    const turnUrl = `${this.env.PUBLIC_BASE_URL}/api/turn`;
+    if (snapshot.status !== 'WAIT') {
+      return { ...toTurnResponse(snapshot, turnUrl) };
+    }
+
+    const { ticket, hash } = createWaitTicket();
+    await this.prisma.agentInstance.update({
+      where: { id: lookup.agent.id },
+      data: {
+        waitTicketHash: hash,
+        waitTicketExpiresAt: new Date(Date.now() + WAIT_TICKET_TTL_MS),
+        waitChangeName,
+      },
+    });
+    return { ...toTurnResponse(snapshot, turnUrl, ticket) };
   }
 
   @Tool({
