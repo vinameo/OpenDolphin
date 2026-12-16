@@ -91,10 +91,11 @@ Ngoài `localhost` bắt buộc HTTPS. Server từ chối khởi động nếu `
 
 Tài liệu Antigravity nói token nằm ở `~/.gemini/antigravity/mcp_oauth_tokens.json`, nhưng **không nói** file đó phân biệt theo tên server hay URL. Thiết kế này khác nhau ở cả hai nên dự kiến đều ổn. Thử ngay sau phase 5:
 
-- [ ] Cùng một máy, cùng user: đăng nhập Worker rồi Reviewer, cả hai cùng dùng được.
-- [ ] Antigravity có gửi `resource` khi authorize.
+- [x] Cùng một máy, cùng user: đăng nhập Worker rồi Reviewer, cả hai cùng dùng được. Đã thử 16/12/2026 với hai app có home riêng; chưa thử chung một home.
+- [x] Antigravity có gửi `resource` khi authorize.
 - [ ] Trong cửa sổ app Antigravity: `dolphin.py wait` chạy nền, agent tự thức khi lệnh xong, và gõ `/compact` trong lúc chờ không làm hỏng. Bản CLI `agy` đã thử đạt ([03 mục 5](03-WAIT.md#5-vì-sao-chọn-cách-này)).
-- [ ] `.agents/mcp_config.json` trong checkout được đọc, kể cả khi bị git bỏ qua.
+- [x] `.agents/mcp_config.json` trong checkout được đọc, kể cả khi bị git bỏ qua.
+- [ ] Antigravity tự refresh khi access token hết hạn (24 giờ).
 
 Nếu điểm đầu không đạt: dùng `headers.Authorization` với token tạo từ CLI.
 

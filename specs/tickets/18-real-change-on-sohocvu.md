@@ -13,3 +13,7 @@
 - [ ] Đóng cửa sổ Worker giữa round, mở lại, chạy lại skill: tiếp tục đúng chỗ.
 - [ ] Owner nhận đủ thông báo.
 - [ ] Vấn đề gặp phải được ghi thành ticket mới.
+
+## Comments
+
+- Owner tạm tắt thông báo (ticket 13). Muốn kiểm tiêu chí "Owner nhận đủ thông báo" thì phải bật `NOTIFY_KIND` trước.

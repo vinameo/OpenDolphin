@@ -41,6 +41,7 @@ Mỗi checkout một file `.agents/mcp_config.json`, chỉ chứa server của v
 `SoHocVu-Review` dùng `dolphin-reviewer` và `/reviewer/mcp`.
 
 - `.agents/` được git theo dõi và hai checkout chung một repo, nên **không commit** file này. Thêm `.agents/mcp_config.json` vào `.git/info/exclude` của từng checkout. Đặt ở cấu hình chung `~/.gemini/config/` thì cửa sổ nào cũng thấy tool của cả hai vai trò.
+- CLI `agy` và app IDE giữ token riêng, nên phải đăng nhập ở từng nơi.
 - Cho phép sẵn `mcp(dolphin-worker/*)` hoặc `mcp(dolphin-reviewer/*)`. Mặc định Antigravity hỏi trước mỗi lần gọi, vòng lặp sẽ đứng chờ.
 - Cho phép sẵn `command(python3 openspec/scripts/dolphin.py)`. Sandbox của Antigravity mặc định chặn mạng, và lệnh này cần mạng để gọi server và `git fetch`. Luật khớp theo phần đầu của lệnh, nên skill phải gọi đúng từng chữ như vậy. Đã thử: thiếu luật này thì `agy -p` từ chối lệnh.
 

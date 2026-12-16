@@ -17,3 +17,4 @@
 
 - Làm xong sau 1 vòng, cổng kiểm tra đạt ngay, reviewer PASS (Risk normal, không cần Opus ký). Không có chỗ nào khác spec.
 - Chưa thử gửi tin thật tới Telegram/Slack/… (chỉ test với server HTTP giả); chủ nên thử một lần khi có URL thật.
+- Owner quyết định 16/12/2026: tạm tắt, sau này dùng mới bật. Không phải sửa gì, mặc định đã là `NOTIFY_KIND=none`.
