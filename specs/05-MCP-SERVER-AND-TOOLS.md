@@ -80,6 +80,8 @@ Ra: `{ claimed, changeName, branch, state, round, expectedSha, reportFile, summa
 Vào: `{ agentId, changeName, note? }`, ví dụ `note: "T02 xong"`. Gọi sau mỗi ticket và sau `gate.py checks`.
 Ra: `{ leaseExpiresAt }`, hoặc lỗi `LEASE_LOST`.
 
+Khi truyền `note` (tối đa `1000` ký tự, không chứa ký tự điều khiển ASCII; cắt khoảng trắng hai đầu), nếu sau `.trim()` khác rỗng thì cập nhật luôn `ChangeSession.progressNote` và `progressUpdatedAt` trong cùng lần ghi khóa lạc quan (và ghi thêm `SessionEvent` loại `PROGRESS_NOTE` nếu khác giá trị cũ); nếu không truyền hoặc rỗng thì giữ nguyên `progressNote` hiện có. `progressNote` được xóa khi rời trạng thái giữ việc ([06 mục 4.2](06-WEB-AND-DASHBOARD.md#42-bước-con-đang-làm-từ-dolphin_heartbeat-progressnote)).
+
 ### `dolphin_handoff` — Worker, Reviewer
 
 Vào: toàn bộ JSON của `dolphin.py handoff`, thêm `agentId` và `summary` (5–1000 ký tự).
@@ -106,7 +108,7 @@ Vào: `{ agentId, changeName, action, reason }`.
 
 ### `dolphin_status` — Worker, Reviewer
 
-Vào: `{ agentId, changeName?, history? = false }`. Không có `changeName` thì liệt kê các change chưa kết thúc của project, kèm ai đang giữ và lần cuối thấy.
+Vào: `{ agentId, changeName?, history? = false }`. Không có `changeName` thì liệt kê các change chưa kết thúc của project, kèm ai đang giữ, bước con `progressNote` (bọc `untrusted`) và lần cuối thấy.
 
 ## 4. Báo cho owner
 

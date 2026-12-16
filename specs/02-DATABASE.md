@@ -120,11 +120,13 @@ Sau khi commit mới gọi `ChangeEventBus.publish()` và gửi thông báo. N�
 | `OAuthClient` không có hạn | Client phải sống lâu hơn refresh token của nó |
 | `OAuthRequest` | Lần đăng nhập đang dở và authorization code ([04 mục 3](04-AUTH-OAUTH21.md#3-lần-đăng-nhập-đang-dở)) |
 | `readyAt` riêng cho thứ tự chờ | `updatedAt` đổi theo mọi lần ghi, làm change bị đẩy xuống cuối hàng |
-| `SessionEvent` | Lịch sử đầy đủ, `dedupeKey` giúp gọi lại không gây hại |
+| `ChangeSession.progressNote` | Ghi chú bước con mới nhất từ `dolphin_heartbeat` (`progressUpdatedAt`), xóa khi rời trạng thái giữ việc ([06 mục 4.2](06-WEB-AND-DASHBOARD.md#42-bước-con-đang-làm-từ-dolphin_heartbeat-progressnote)) |
+| `SessionEvent` | Lịch sử đầy đủ (gồm cả `PROGRESS_NOTE`), `dedupeKey` giúp gọi lại không gây hại |
+| `AdminSession` | Phiên đăng nhập Dashboard của Admin, chỉ lưu `sha256`, tách rời `JWT_SECRET` ([06 mục 3](06-WEB-AND-DASHBOARD.md#3-xác-thực-admin-và-bảo-vệ-api)) |
 
 ## 5. CLI quản trị
 
-Chưa có Dashboard nên mọi việc quản trị đi qua CLI:
+Các lệnh quản trị chạy trực tiếp trên máy chủ (song song với Dashboard ở [06](06-WEB-AND-DASHBOARD.md)):
 
 ```bash
 docker compose exec server node dist/cli.js user:set <username>      # hỏi mật khẩu, tối thiểu 12 ký tự
@@ -138,4 +140,4 @@ docker compose exec server node dist/cli.js db:backup                # VACUUM IN
 
 CLI là tiến trình riêng, không báo được sự kiện cho server đang chạy. Agent đang chờ sẽ thấy thay đổi ở lần kiểm tra lại kế tiếp, chậm tối đa 30 giây.
 
-Đổi mật khẩu thì thu hồi mọi grant của người đó. Mật khẩu băm bằng `argon2id`.
+Đổi mật khẩu thì thu hồi mọi grant và xóa mọi phiên `AdminSession` của người đó. Mật khẩu băm bằng `argon2id`.

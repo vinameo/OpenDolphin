@@ -22,11 +22,11 @@ OpenDolphin chỉ thay phần **tin nhắn** của ai-memory (`memory_message_se
 | [03](03-WAIT.md) | Chờ tới lượt bằng lệnh nền, vé chờ, khi nào mới cần cache hay Redis |
 | [04](04-AUTH-OAUTH21.md) | OAuth 2.1, hai URL theo vai trò |
 | [05](05-MCP-SERVER-AND-TOOLS.md) | 7 MCP tool |
-| [06](06-WEB-AND-DASHBOARD.md) | Trang đăng nhập; Dashboard làm sau |
+| [06](06-WEB-AND-DASHBOARD.md) | Trang đăng nhập, đồng ý và Dashboard theo dõi tiến trình |
 | [07](07-DOCKER-COMPOSE-AND-INFRA.md) | Docker Compose, Nginx, biến môi trường |
 | [08](08-KIT-INTEGRATION-AND-SKILLS.md) | Script Git, skill, thay đổi cần có trong kit |
 | [09](09-ACCEPTANCE-CHECKLIST.md) | Tiêu chí nghiệm thu |
-| [tickets/](tickets/) | 18 ticket để code, mỗi ticket một file |
+| [tickets/](tickets/) | Các ticket để code, mỗi ticket một file |
 | [scripts/dolphin/dolphin.py](../scripts/dolphin/dolphin.py) | Script Git và chờ tới lượt. Phần Git đã thử trên lịch sử SoHocVu |
 | [reference/schema.prisma](reference/schema.prisma) | Schema, đã kiểm với Prisma 7.10.1 và SQLite |
 
@@ -75,7 +75,7 @@ opendolphin/
 │       ├── coordinator/      # FSM, SessionRepository, TurnController (/api/turn), ChangeEventBus
 │       ├── notifications/
 │       └── mcp/              # common/ worker/ reviewer/
-├── apps/web/                 # trang đăng nhập và đồng ý; Dashboard sau
+├── apps/web/                 # trang đăng nhập, đồng ý và Dashboard
 └── scripts/dolphin/          # dolphin.py và 2 skill, để đưa vào kit
 ```
 
@@ -89,6 +89,6 @@ Mỗi phase phải build và test đạt rồi mới sang phase sau.
 4. **Điều phối:** FSM, lease, vé chờ và `/api/turn`, thông báo cho owner.
 5. **MCP:** hai endpoint, 7 tool.
 6. **Nối vào kit:** `dolphin.py`, hai skill, chạy thật một change của SoHocVu.
-7. **Làm sau:** Dashboard, endpoint cho Designer, CIMD, TOTP.
+7. **Mở rộng:** Dashboard ([06 mục 2–7](06-WEB-AND-DASHBOARD.md#2-đường-dẫn-và-bố-cục-dashboard)); làm sau: endpoint cho Designer, CIMD, TOTP.
 
 Sau phase 5 phải thử với Antigravity thật trước khi làm phase 6, vì [04 mục 7](04-AUTH-OAUTH21.md#7-cần-thử-với-antigravity-thật) còn điểm tài liệu Antigravity không nói rõ.

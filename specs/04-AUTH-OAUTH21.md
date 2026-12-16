@@ -101,4 +101,4 @@ Nếu điểm đầu không đạt: dùng `headers.Authorization` với token t�
 
 ## 8. Admin
 
-Agent không bao giờ nhận được quyền admin. Khi làm Dashboard: phiên riêng bằng cookie HttpOnly `SameSite=Strict`, khóa ký riêng, không dùng chung `JWT_SECRET`. `totpSecret` và `totpEnabled` đã có sẵn trong schema.
+Agent không bao giờ nhận được quyền admin. Dashboard dùng phiên riêng bằng cookie `dolphin_admin` (`HttpOnly`, `SameSite=Strict`, `Path=/api/admin`) chứa token ngẫu nhiên 32 byte chỉ lưu `sha256` trong bảng `AdminSession`, hoàn toàn không dùng chung `JWT_SECRET` ([06 mục 3](06-WEB-AND-DASHBOARD.md#3-xác-thực-admin-và-bảo-vệ-api)). `totpSecret` và `totpEnabled` đã có sẵn trong schema cho bước mở rộng sau.
