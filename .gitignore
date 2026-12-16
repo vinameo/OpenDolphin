@@ -1,8 +1,23 @@
-# Nestjs specific
-/dist
-/node_modules
-/build
+# Build output and dependencies, at any depth (monorepo)
+dist/
+node_modules/
+build/
 /tmp
+*.tsbuildinfo
+apps/server/src/generated/
+
+# Local SQLite files
+*.db
+*.db-shm
+*.db-wal
+
+# Python
+__pycache__/
+
+# Keys and local secrets
+/secrets/
+*.pem
+*.key
 
 # Logs
 logs

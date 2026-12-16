@@ -1,0 +1,197 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+enum AgentRole {
+  WORKER
+  REVIEWER
+}
+
+enum ChangeState {
+  READY_TO_BUILD
+  BUILDING
+  READY_FOR_REVIEW
+  REVIEWING
+  CHANGES_REQUESTED
+  OWNER_FEEDBACK
+  FIXING
+  APPROVED
+  IN_UAT
+  RELEASE_PR
+  BLOCKED
+  DONE
+  DROPPED
+}
+
+enum ChangeEvent {
+  SPEC_APPROVED
+  READY_FOR_REVIEW
+  CHANGES_REQUESTED
+  APPROVED
+  MERGED_FOR_UAT
+  OWNER_FEEDBACK
+  RELEASE_PR
+  DONE
+  ACQUIRED
+  LEASE_RELEASED
+  BLOCKED
+  RESUMED
+  DROPPED
+  SYNCED_FROM_GIT
+}
+
+model User {
+  id           String         @id @default(cuid())
+  username     String         @unique
+  passwordHash String
+  totpSecret   String?
+  totpEnabled  Boolean        @default(false)
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+  grants       OAuthGrant[]
+  requests     OAuthRequest[]
+}
+
+/// DCR clients. A client must outlive every refresh token it holds, so it has no expiry.
+model OAuthClient {
+  id           String         @id @default(cuid()) // client_id
+  name         String
+  redirectUris Json // string[]; SQLite has no list columns
+  createdAt    DateTime       @default(now())
+  grants       OAuthGrant[]
+  requests     OAuthRequest[]
+}
+
+/// One sign-in in progress, from /oauth/authorize to /oauth/token. The token exchange deletes the row,
+/// which is what makes an authorization code single-use.
+model OAuthRequest {
+  id            String      @id @default(cuid()) // req_id
+  clientId      String
+  client        OAuthClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  redirectUri   String
+  codeChallenge String // S256
+  state         String?
+  role          AgentRole
+  resource      String
+  userId        String? // set by /oauth/login
+  user          User?       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  cookieHash    String? // sha256, ties consent to the browser that signed in
+  codeHash      String?     @unique // sha256, set by /oauth/consent
+  expiresAt     DateTime // 10 min, then 5 min once the code is issued
+  createdAt     DateTime    @default(now())
+
+  @@index([expiresAt])
+}
+
+model OAuthGrant {
+  id         String          @id @default(cuid()) // claim grant_id
+  userId     String
+  user       User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clientId   String
+  client     OAuthClient     @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  role       AgentRole
+  resource   String // aud, e.g. https://host/worker/mcp
+  revokedAt  DateTime?
+  lastSeenAt DateTime        @default(now())
+  createdAt  DateTime        @default(now())
+  tokens     RefreshToken[]
+  agents     AgentInstance[]
+
+  @@index([userId])
+}
+
+/// One row per refresh token, so two windows sharing a token file can refresh at the same time.
+model RefreshToken {
+  id        String     @id @default(cuid())
+  grantId   String
+  grant     OAuthGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
+  hash      String     @unique // sha256
+  expiresAt DateTime
+  rotatedAt DateTime?
+  createdAt DateTime   @default(now())
+
+  @@index([grantId])
+  @@index([expiresAt])
+}
+
+model Project {
+  id             String          @id @default(cuid())
+  slug           String          @unique
+  name           String
+  normalizedRepo String          @unique // github.com/vinameo/sohocvu
+  baseBranch     String // workflow.toml base_branch
+  mergeBranch    String // workflow.toml merge_branch
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  sessions       ChangeSession[]
+}
+
+/// One Antigravity window = one checkout. Holds leases; several may share one grant.
+model AgentInstance {
+  id                  String          @id @default(cuid())
+  grantId             String
+  grant               OAuthGrant      @relation(fields: [grantId], references: [id], onDelete: Cascade)
+  hostname            String
+  workspace           String // absolute path of the checkout
+  lastSeenAt          DateTime        @default(now())
+  // One wait ticket per window: a new one replaces the old. It can only ask "is it my turn?" at /api/turn.
+  waitTicketHash      String?         @unique // sha256
+  waitTicketExpiresAt DateTime?
+  waitChangeName      String? // null: Reviewer in Pool mode
+  leases              ChangeSession[]
+  events              SessionEvent[]
+
+  @@unique([grantId, hostname, workspace])
+}
+
+model ChangeSession {
+  id                 String         @id @default(cuid())
+  projectId          String
+  project            Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  changeName         String
+  branch             String // change/NNNN-<name>
+  state              ChangeState
+  round              Int            @default(1)
+  expectedSha        String
+  reportFile         String?
+  summary            String?
+  consecutiveRejects Int            @default(0)
+  resumeState        ChangeState? // where BLOCKED goes back to
+  blockReason        String?
+  readyAt            DateTime       @default(now()) // FIFO; set only when the state is entered
+  holderId           String?
+  holder             AgentInstance? @relation(fields: [holderId], references: [id], onDelete: SetNull)
+  leaseExpiresAt     DateTime?
+  version            Int            @default(1) // optimistic lock: every write checks it and adds 1
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+  events             SessionEvent[]
+
+  @@unique([projectId, changeName])
+  @@index([projectId, state, readyAt])
+}
+
+/// Append-only history. The unique key makes a repeated hand-over harmless.
+model SessionEvent {
+  id         String         @id @default(cuid())
+  sessionId  String
+  session    ChangeSession  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  event      ChangeEvent
+  fromState  ChangeState?
+  toState    ChangeState
+  round      Int
+  commitSha  String?
+  reportFile String?
+  summary    String?
+  agentId    String?
+  agent      AgentInstance? @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  dedupeKey  String?        @unique // sessionId:event:round:commitSha for git hand-overs
+  createdAt  DateTime       @default(now())
+
+  @@index([sessionId, createdAt])
+}
