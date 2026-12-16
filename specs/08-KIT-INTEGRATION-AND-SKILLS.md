@@ -4,7 +4,7 @@ Nguyên tắc: OpenDolphin **không viết lại** skill nào của kit. Hai ski
 
 ## 1. `dolphin.py`
 
-Mã nguồn: [`reference/dolphin.py`](reference/dolphin.py). Đặt tại `openspec/scripts/`, cạnh `wfconfig.py`. Chỉ dùng thư viện chuẩn, Python 3.11+ như kit.
+Mã nguồn: [`scripts/dolphin/dolphin.py`](../scripts/dolphin/dolphin.py). Đặt tại `openspec/scripts/`, cạnh `wfconfig.py`. Chỉ dùng thư viện chuẩn, Python 3.11+ như kit.
 
 | Lệnh | Việc |
 | :--- | :--- |
