@@ -1,5 +1,10 @@
 import { pathToFileURL } from 'node:url';
 import argon2 from 'argon2';
+import {
+  finishGrantRevocation,
+  revokeGrantWithEffects,
+  type GrantRevocationHooks,
+} from './auth/grant-revocation.js';
 import { parseDatabaseUrl } from './config/env.js';
 import { releaseChangeSession } from './coordinator/session.service.js';
 import { createPrismaClient } from './prisma/client.js';
@@ -99,6 +104,15 @@ function sanitizeTerminalField(value: string): string {
   return value.replace(/[\u0000-\u001f\u007f]+/g, ' ');
 }
 
+function cliRevocationHooks(io: CliIo): GrantRevocationHooks {
+  return {
+    onError: (message, error) => {
+      const detail = error instanceof Error ? error.message : String(error);
+      io.stderr.write(`${sanitizeTerminalField(message)}: ${sanitizeTerminalField(detail)}\n`);
+    },
+  };
+}
+
 async function setUser(io: CliIo, args: string[]): Promise<void> {
   const username = args[0]?.trim() ?? '';
   if (!USERNAME_CLI_PATTERN.test(username)) throw new CliError('Usage: user:set <username>');
@@ -120,6 +134,14 @@ async function setUser(io: CliIo, args: string[]): Promise<void> {
         });
         await tx.adminSession.deleteMany({ where: { userId: existing.id } });
       });
+      const grants = await db.oAuthGrant.findMany({
+        where: { userId: existing.id },
+        select: { id: true },
+      });
+      const hooks = cliRevocationHooks(io);
+      for (const grant of grants) {
+        await finishGrantRevocation(db, grant.id, hooks);
+      }
       io.stdout.write(`Updated password for ${username}; all grants revoked and admin sessions cleared\n`);
     } else {
       await db.user.create({ data: { username, passwordHash } });
@@ -212,14 +234,12 @@ async function revokeGrant(io: CliIo, args: string[]): Promise<void> {
   try {
     const grant = await db.oAuthGrant.findUnique({ where: { id: grantId } });
     if (!grant) throw new CliError(`Grant not found: ${grantId}`);
-    if (grant.revokedAt) {
+    const result = await revokeGrantWithEffects(db, grantId, cliRevocationHooks(io));
+    if (!result) throw new CliError(`Grant not found: ${grantId}`);
+    if (result.alreadyRevoked) {
       io.stdout.write(`Grant ${grantId} is already revoked\n`);
       return;
     }
-    await db.oAuthGrant.update({
-      where: { id: grantId },
-      data: { revokedAt: new Date() },
-    });
     io.stdout.write(`Revoked grant ${grantId}\n`);
   } finally {
     await db.$disconnect();

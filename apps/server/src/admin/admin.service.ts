@@ -10,17 +10,22 @@ import argon2 from 'argon2';
 import { z } from 'zod';
 import { LoginThrottleService } from '../auth/login-throttle.service.js';
 import { ENV, type Env } from '../config/env.js';
+import { revokeGrantWithEffects } from '../auth/grant-revocation.js';
+import { ChangeEventBus } from '../coordinator/change-event-bus.js';
 import { serializeEvent, untrustedText } from '../coordinator/session-view.js';
-import { isHoldingState } from '../coordinator/session-claims.js';
-import type {
-  AdminSession,
-  AgentInstance,
-  AgentRole,
-  ChangeSession,
+import { fallbackReleaseState, isHoldingState } from '../coordinator/session-claims.js';
+import { isOwnerNotifyState } from '../notifications/types.js';
+import { NotificationService } from '../notifications/notification.service.js';
+import {
   ChangeState,
-  OAuthGrant,
-  Project,
-  SessionEvent,
+  Prisma,
+  type AdminSession,
+  type AgentInstance,
+  type AgentRole,
+  type ChangeSession,
+  type OAuthGrant,
+  type Project,
+  type SessionEvent,
 } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
@@ -38,6 +43,60 @@ const EVENT_LIMIT = 200;
 
 const NO_CONTROL_CHARS = /^[^\u0000-\u001f\u007f]*$/;
 const USERNAME_PATTERN = /^[^\s\u0000-\u001f\u007f]{1,100}$/;
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+
+const changeStateSchema = z.enum([
+  'READY_TO_BUILD',
+  'BUILDING',
+  'READY_FOR_REVIEW',
+  'REVIEWING',
+  'CHANGES_REQUESTED',
+  'OWNER_FEEDBACK',
+  'FIXING',
+  'APPROVED',
+  'IN_UAT',
+  'RELEASE_PR',
+  'BLOCKED',
+  'DONE',
+  'DROPPED',
+]);
+
+const expectedSchema = z.object({
+  state: changeStateSchema,
+  round: z.number().int().min(0),
+  holderId: z.string().min(1).max(64).nullable(),
+});
+
+const releaseReasonSchema = z
+  .string()
+  .max(500)
+  .refine((value) => !CONTROL_CHARS.test(value), 'reason must not contain control characters')
+  .optional();
+
+const requiredReasonSchema = z
+  .string()
+  .refine((value) => !CONTROL_CHARS.test(value), 'reason must not contain control characters')
+  .transform((value) => value.trim())
+  .pipe(z.string().min(1).max(500));
+
+const releaseBodySchema = z.object({
+  expected: expectedSchema,
+  reason: releaseReasonSchema,
+});
+
+const resumeBodySchema = z.object({
+  expected: expectedSchema,
+  reason: requiredReasonSchema,
+});
+
+const dropBodySchema = z.object({
+  expected: expectedSchema,
+  reason: requiredReasonSchema,
+});
+
+const grantRevokeBodySchema = z.object({}).optional();
+
+const grantIdSchema = z.string().min(1).max(64).regex(NO_CONTROL_CHARS);
 
 const adminLoginSchema = z.object({
   username: z.string().trim().regex(USERNAME_PATTERN),
@@ -176,6 +235,12 @@ export interface SessionDetail {
   session: SessionView;
   alerts: AlertView[];
   events: EventView[];
+}
+
+export interface GrantRevokeResponse {
+  grantId: string;
+  revokedAt: string;
+  releasedSessions: { id: string; changeName: string }[];
 }
 
 type ProjectRefRow = Pick<Project, 'id' | 'slug' | 'name'>;
@@ -516,6 +581,8 @@ export class AdminService implements OnModuleInit {
     private readonly prisma: PrismaService,
     @Inject(ENV) private readonly env: Env,
     private readonly throttle: LoginThrottleService,
+    private readonly changeBus: ChangeEventBus,
+    private readonly notifications: NotificationService,
   ) {
     this.dummyHash = argon2.hash(randomBytes(32).toString('hex'), { type: argon2.argon2id });
   }
@@ -886,6 +953,220 @@ export class AdminService implements OnModuleInit {
       alerts: alertViews,
       events: session.events.map(serializeEvent),
     };
+  }
+
+  async releaseSession(rawSessionId: string, body: unknown): Promise<{ session: SessionView }> {
+    return this.applySessionAction(rawSessionId, body, 'release');
+  }
+
+  async resumeSession(rawSessionId: string, body: unknown): Promise<{ session: SessionView }> {
+    return this.applySessionAction(rawSessionId, body, 'resume');
+  }
+
+  async dropSession(rawSessionId: string, body: unknown): Promise<{ session: SessionView }> {
+    return this.applySessionAction(rawSessionId, body, 'drop');
+  }
+
+  async revokeGrant(rawGrantId: string, body: unknown): Promise<GrantRevokeResponse> {
+    const parsedId = grantIdSchema.safeParse(rawGrantId);
+    if (!parsedId.success) {
+      throw adminError(400, 'invalid_request', 'grantId must be 1..64 characters');
+    }
+    const parsedBody = grantRevokeBodySchema.safeParse(body);
+    if (!parsedBody.success) {
+      throw adminError(400, 'invalid_request', 'Request body must be a JSON object');
+    }
+
+    const result = await revokeGrantWithEffects(this.prisma, parsedId.data, {
+      onChange: (event) => this.changeBus.publish(event),
+      onError: (message, error) =>
+        this.logger.error(message, error instanceof Error ? error.stack : String(error)),
+    });
+    if (!result) {
+      throw adminError(404, 'not_found', 'Grant not found');
+    }
+    return {
+      grantId: result.grantId,
+      revokedAt: result.revokedAt.toISOString(),
+      releasedSessions: result.releasedSessions,
+    };
+  }
+
+  private async applySessionAction(
+    rawSessionId: string,
+    body: unknown,
+    action: 'release' | 'resume' | 'drop',
+  ): Promise<{ session: SessionView }> {
+    const parsedId = sessionIdSchema.safeParse(rawSessionId);
+    if (!parsedId.success) {
+      throw adminError(400, 'invalid_request', 'sessionId must be 1..64 characters');
+    }
+    const schema =
+      action === 'release'
+        ? releaseBodySchema
+        : action === 'resume'
+          ? resumeBodySchema
+          : dropBodySchema;
+    const parsedBody = schema.safeParse(body);
+    if (!parsedBody.success) {
+      throw adminError(
+        400,
+        'invalid_request',
+        action === 'release'
+          ? 'expected is required; reason must be at most 500 characters without control characters'
+          : 'expected and a 1..500 character reason without control characters are required',
+      );
+    }
+    const { expected } = parsedBody.data;
+    const reason = parsedBody.data.reason;
+    const sessionId = parsedId.data;
+
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const now = new Date();
+      const session = await this.prisma.changeSession.findUnique({ where: { id: sessionId } });
+      if (!session) {
+        throw adminError(404, 'not_found', 'Session not found');
+      }
+      if (
+        session.state !== expected.state ||
+        session.round !== expected.round ||
+        (session.holderId ?? null) !== expected.holderId
+      ) {
+        throw adminError(
+          409,
+          'session_changed',
+          'Session has changed since it was loaded',
+          { currentState: session.state },
+        );
+      }
+
+      let targetState: ChangeState;
+      let event: 'LEASE_RELEASED' | 'RESUMED' | 'DROPPED';
+      let data: Prisma.ChangeSessionUncheckedUpdateManyInput;
+
+      if (action === 'release') {
+        if (!isHoldingState(session.state)) {
+          throw adminError(409, 'invalid_state', 'Change is not held by an agent', {
+            currentState: session.state,
+          });
+        }
+        const lastAcquire = await this.prisma.sessionEvent.findFirst({
+          where: { sessionId, event: 'ACQUIRED', fromState: { not: null } },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        });
+        const resolved = lastAcquire?.fromState ?? fallbackReleaseState(session.state);
+        if (resolved === null) {
+          throw adminError(409, 'invalid_state', 'Cannot determine the previous state', {
+            currentState: session.state,
+          });
+        }
+        targetState = resolved;
+        event = 'LEASE_RELEASED';
+        data = {
+          state: targetState,
+          holderId: null,
+          leaseExpiresAt: null,
+          progressNote: null,
+          progressUpdatedAt: null,
+          readyAt: now,
+          version: { increment: 1 },
+        };
+      } else if (action === 'resume') {
+        const resumeState = session.resumeState;
+        if (
+          session.state !== 'BLOCKED' ||
+          resumeState === null ||
+          resumeState === 'BLOCKED' ||
+          resumeState === 'DONE' ||
+          resumeState === 'DROPPED'
+        ) {
+          throw adminError(409, 'invalid_state', 'Change cannot be resumed from this state', {
+            currentState: session.state,
+          });
+        }
+        targetState = resumeState;
+        event = 'RESUMED';
+        data = {
+          state: targetState,
+          consecutiveRejects: 0,
+          blockReason: null,
+          resumeState: null,
+          holderId: null,
+          leaseExpiresAt: null,
+          progressNote: null,
+          progressUpdatedAt: null,
+          readyAt: now,
+          version: { increment: 1 },
+        };
+      } else {
+        if (session.state === 'DONE' || session.state === 'DROPPED') {
+          throw adminError(409, 'invalid_state', 'Change is already finished', {
+            currentState: session.state,
+          });
+        }
+        targetState = 'DROPPED';
+        event = 'DROPPED';
+        data = {
+          state: targetState,
+          resumeState: null,
+          holderId: null,
+          leaseExpiresAt: null,
+          progressNote: null,
+          progressUpdatedAt: null,
+          readyAt: now,
+          version: { increment: 1 },
+        };
+      }
+
+      const applied = await this.prisma.$transaction(async (tx) => {
+        const { count } = await tx.changeSession.updateMany({
+          where: { id: session.id, version: session.version },
+          data,
+        });
+        if (count !== 1) return false;
+        await tx.sessionEvent.create({
+          data: {
+            sessionId: session.id,
+            event,
+            fromState: session.state,
+            toState: targetState,
+            round: session.round,
+            commitSha: session.expectedSha,
+            reportFile: session.reportFile,
+            summary: reason ?? null,
+            agentId: null,
+          },
+        });
+        return true;
+      });
+      if (!applied) continue;
+
+      this.changeBus.publish({
+        projectId: session.projectId,
+        changeName: session.changeName,
+        state: targetState,
+        version: session.version + 1,
+      });
+      if (action === 'resume' && isOwnerNotifyState(targetState)) {
+        this.notifications.notifyOwner({
+          projectId: session.projectId,
+          changeName: session.changeName,
+          round: session.round,
+          state: targetState,
+        });
+      }
+
+      const updated = await this.prisma.changeSession.findUniqueOrThrow({
+        where: { id: session.id },
+        include: {
+          project: { select: { id: true, slug: true, name: true } },
+          holder: { include: { grant: { select: { role: true, revokedAt: true } } } },
+        },
+      });
+      return { session: toSessionView(updated) };
+    }
+
+    throw new Error(`Could not ${action} session ${sessionId} after 20 attempts`);
   }
 
   private async authenticate(

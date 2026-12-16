@@ -10,6 +10,7 @@ import {
 import argon2 from 'argon2';
 import { z } from 'zod';
 import { ENV, type Env } from '../config/env.js';
+import { ChangeEventBus } from '../coordinator/change-event-bus.js';
 import type { AgentRole } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
@@ -19,6 +20,10 @@ import {
 } from './code-exchange.js';
 import { LoginThrottleService } from './login-throttle.service.js';
 import { createPrismaCodeExchangeStore } from './prisma-code-store.js';
+import {
+  revokeGrantWithEffects,
+  type GrantRevocationHooks,
+} from './grant-revocation.js';
 import { isAllowedRedirectUri } from './redirect-uris.js';
 import { redeemRefreshToken } from './refresh-token.js';
 import { TokenService } from './token.service.js';
@@ -161,6 +166,7 @@ export class OAuthService implements OnModuleInit, OnModuleDestroy {
     @Inject(ENV) private readonly env: Env,
     private readonly throttle: LoginThrottleService,
     private readonly tokens: TokenService,
+    private readonly changes: ChangeEventBus,
   ) {
     // Verifying a password against this keeps the response time the same for unknown usernames.
     this.dummyHash = argon2.hash(randomBytes(32).toString('hex'), { type: argon2.argon2id });
@@ -507,6 +513,14 @@ export class OAuthService implements OnModuleInit, OnModuleDestroy {
     );
   }
 
+  private revocationHooks(): GrantRevocationHooks {
+    return {
+      onChange: (event) => this.changes.publish(event),
+      onError: (message, error) =>
+        this.logger.error(message, error instanceof Error ? error.stack : String(error)),
+    };
+  }
+
   async revoke(body: unknown): Promise<void> {
     const token = bodyString(body, 'token');
     if (!token || token.length > 4096) throw oauthError(400, 'invalid_request', 'token is required');
@@ -536,10 +550,7 @@ export class OAuthService implements OnModuleInit, OnModuleDestroy {
     }
     if (!grantId) return;
 
-    await this.prisma.oAuthGrant.updateMany({
-      where: { id: grantId, revokedAt: null },
-      data: { revokedAt: new Date() },
-    });
+    await revokeGrantWithEffects(this.prisma, grantId, this.revocationHooks());
   }
 
   private buildLoginCookie(reqId: string, token: string, maxAgeSeconds: number): string {
@@ -594,7 +605,13 @@ export class OAuthService implements OnModuleInit, OnModuleDestroy {
     const clientId = bodyString(body, 'client_id');
     if (!clientId || clientId.length > 64) throw invalidGrant('client_id is required');
     const now = new Date();
-    const result = await redeemRefreshToken(this.prisma, refreshToken, clientId, now);
+    const result = await redeemRefreshToken(
+      this.prisma,
+      refreshToken,
+      clientId,
+      now,
+      this.revocationHooks(),
+    );
     if (!result.ok) throw invalidGrant(result.description);
     return this.tokens.tokenResponse(
       result.grant,

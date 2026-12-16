@@ -28,6 +28,7 @@ export function leaseExpired(session: ChangeSession, now: Date): boolean {
 
 export function fallbackReleaseState(state: ChangeState): ChangeState | null {
   if (state === 'BUILDING') return 'READY_TO_BUILD';
+  if (state === 'FIXING') return 'CHANGES_REQUESTED';
   if (state === 'REVIEWING') return 'READY_FOR_REVIEW';
   return null;
 }

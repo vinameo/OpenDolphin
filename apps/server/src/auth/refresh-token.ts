@@ -1,6 +1,10 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { AgentRole, PrismaClient } from '../generated/prisma/client.js';
 import type { Prisma } from '../generated/prisma/client.js';
+import {
+  finishGrantRevocation,
+  type GrantRevocationHooks,
+} from './grant-revocation.js';
 
 export const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const REFRESH_REUSE_WINDOW_MS = 30 * 1000;
@@ -40,7 +44,7 @@ export async function createRefreshToken(
 type TransactionOutcome =
   | { kind: 'ok'; grant: RefreshGrant; refreshToken: string; expiresAt: Date }
   | { kind: 'rejected'; description: string }
-  | { kind: 'reused' };
+  | { kind: 'reused'; grantId: string };
 
 function rejected(description: string): { kind: 'rejected'; description: string } {
   return { kind: 'rejected', description };
@@ -58,6 +62,7 @@ export async function redeemRefreshToken(
   token: string,
   clientId: string | undefined,
   now = new Date(),
+  hooks: GrantRevocationHooks = {},
 ): Promise<RedeemRefreshTokenResult> {
   if (!clientId) {
     return { ok: false, description: 'client_id is required' };
@@ -116,7 +121,7 @@ export async function redeemRefreshToken(
         where: { id: current.grantId, revokedAt: null },
         data: { revokedAt: now },
       });
-      return { kind: 'reused' };
+      return { kind: 'reused', grantId: current.grantId };
     }
     if (current.expiresAt.getTime() <= nowMs) return rejected('Expired refresh token');
 
@@ -151,6 +156,7 @@ export async function redeemRefreshToken(
     };
   }
   if (outcome.kind === 'reused') {
+    await finishGrantRevocation(prisma, outcome.grantId, hooks);
     return { ok: false, description: 'Refresh token was already used' };
   }
   return { ok: false, description: outcome.description };

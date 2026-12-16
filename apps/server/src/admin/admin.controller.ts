@@ -83,4 +83,60 @@ export class AdminController {
     await this.admin.currentSession(headers);
     return this.admin.sessionDetail(sessionId);
   }
+
+  @Post('sessions/:sessionId/release')
+  @HttpCode(200)
+  async release(
+    @Param('sessionId') sessionId: string,
+    @Body() body: unknown,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Res({ passthrough: true }) res: HeaderResponse,
+  ) {
+    setNoStore(res);
+    this.admin.assertAdminPost(headers);
+    await this.admin.currentSession(headers);
+    return this.admin.releaseSession(sessionId, body);
+  }
+
+  @Post('sessions/:sessionId/resume')
+  @HttpCode(200)
+  async resume(
+    @Param('sessionId') sessionId: string,
+    @Body() body: unknown,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Res({ passthrough: true }) res: HeaderResponse,
+  ) {
+    setNoStore(res);
+    this.admin.assertAdminPost(headers);
+    await this.admin.currentSession(headers);
+    return this.admin.resumeSession(sessionId, body);
+  }
+
+  @Post('sessions/:sessionId/drop')
+  @HttpCode(200)
+  async drop(
+    @Param('sessionId') sessionId: string,
+    @Body() body: unknown,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Res({ passthrough: true }) res: HeaderResponse,
+  ) {
+    setNoStore(res);
+    this.admin.assertAdminPost(headers);
+    await this.admin.currentSession(headers);
+    return this.admin.dropSession(sessionId, body);
+  }
+
+  @Post('grants/:grantId/revoke')
+  @HttpCode(200)
+  async revokeGrant(
+    @Param('grantId') grantId: string,
+    @Body() body: unknown,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Res({ passthrough: true }) res: HeaderResponse,
+  ) {
+    setNoStore(res);
+    this.admin.assertAdminPost(headers);
+    await this.admin.currentSession(headers);
+    return this.admin.revokeGrant(grantId, body);
+  }
 }
