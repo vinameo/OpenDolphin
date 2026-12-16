@@ -5,6 +5,7 @@ import { DolphinTokenVerifier } from './auth/dolphin-token-verifier.js';
 import { ENV, type Env } from './config/env.js';
 import { HealthController } from './health/health.controller.js';
 import { CommonToolsModule } from './mcp/common/common-tools.module.js';
+import { NotificationsModule } from './notifications/notifications.module.js';
 import { PrismaService } from './prisma/prisma.service.js';
 
 export { ENV };
@@ -33,7 +34,7 @@ export class AppModule {
     return {
       module: AppModule,
       global: true,
-      imports: [AuthModule, CommonToolsModule, mcpEndpoint('worker', env), mcpEndpoint('reviewer', env)],
+      imports: [AuthModule, CommonToolsModule, NotificationsModule, mcpEndpoint('worker', env), mcpEndpoint('reviewer', env)],
       controllers: [HealthController],
       providers: [
         PrismaService,

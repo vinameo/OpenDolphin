@@ -8,6 +8,8 @@ import type {
   ChangeState,
 } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { NotificationService } from '../notifications/notification.service.js';
+import { isOwnerNotifyState } from '../notifications/types.js';
 import {
   controlChange,
   type ControlAction,
@@ -178,10 +180,18 @@ export class SessionService {
 
   constructor(
     private readonly prisma: PrismaService,
+    private readonly notifications: NotificationService,
     @Inject(ENV) env: Env,
   ) {
     this.leaseMs = env.LEASE_MINUTES * 60 * 1000;
     this.stopRuleRounds = env.STOP_RULE_ROUNDS;
+  }
+
+  private ownerNotifyHooks() {
+    return {
+      onOwnerNotify: (event: Parameters<NotificationService['notifyOwner']>[0]) =>
+        this.notifications.notifyOwner(event),
+    };
   }
 
   private leaseFrom(now: Date): Date {
@@ -268,7 +278,14 @@ export class SessionService {
     role: AgentRole,
     input: HandoffInput,
   ): Promise<HandoffOutcome> {
-    return handoffChange(this.prisma, agent, role, input, this.stopRuleRounds);
+    return handoffChange(
+      this.prisma,
+      agent,
+      role,
+      input,
+      this.stopRuleRounds,
+      this.ownerNotifyHooks(),
+    );
   }
 
   async control(
@@ -278,7 +295,15 @@ export class SessionService {
     action: ControlAction,
     reason: string,
   ): Promise<ControlOutcome> {
-    return controlChange(this.prisma, agent, role, changeName, action, reason);
+    return controlChange(
+      this.prisma,
+      agent,
+      role,
+      changeName,
+      action,
+      reason,
+      this.ownerNotifyHooks(),
+    );
   }
 
   async syncFromGit(projectId: string, agentId: string, git: GitState): Promise<SyncResult> {
@@ -319,6 +344,14 @@ export class SessionService {
             });
             return session;
           });
+          if (isOwnerNotifyState(targetState)) {
+            this.notifications.notifyOwner({
+              projectId,
+              changeName: git.changeName,
+              round: git.round,
+              state: targetState,
+            });
+          }
           return { session: created };
         } catch (error) {
           if (isUniqueViolation(error)) continue;
@@ -420,6 +453,15 @@ export class SessionService {
       });
 
       if (!applied) continue;
+
+      if (stateChanged && isOwnerNotifyState(targetState)) {
+        this.notifications.notifyOwner({
+          projectId,
+          changeName: git.changeName,
+          round: git.round,
+          state: targetState,
+        });
+      }
 
       const updated = await this.prisma.changeSession.findUniqueOrThrow({
         where: { id: existing.id },

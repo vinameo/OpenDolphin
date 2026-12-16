@@ -6,6 +6,10 @@ import type {
   PrismaClient,
 } from '../generated/prisma/client.js';
 import { fallbackReleaseState, isHoldingState } from './session-claims.js';
+import {
+  isOwnerNotifyState,
+  type CoordinatorHooks,
+} from '../notifications/types.js';
 
 export type ControlAction = 'BLOCK' | 'RESUME' | 'DROP';
 
@@ -48,6 +52,7 @@ export async function controlChange(
   changeName: string,
   action: ControlAction,
   reason: string,
+  hooks: CoordinatorHooks = {},
 ): Promise<ControlOutcome> {
   if (agent.projectId === null) {
     return { ok: false, code: 'INVALID_ARGUMENT', message: 'Agent has no project' };
@@ -118,7 +123,16 @@ export async function controlChange(
         });
         return true;
       });
-      if (applied) return { ok: true, state: 'BLOCKED' };
+      if (applied) {
+        hooks.onOwnerNotify?.({
+          projectId,
+          changeName,
+          round: session.round,
+          state: 'BLOCKED',
+          reason,
+        });
+        return { ok: true, state: 'BLOCKED' };
+      }
       continue;
     }
 
@@ -174,7 +188,17 @@ export async function controlChange(
         });
         return true;
       });
-      if (applied) return { ok: true, state: target };
+      if (applied) {
+        if (isOwnerNotifyState(target)) {
+          hooks.onOwnerNotify?.({
+            projectId,
+            changeName,
+            round: session.round,
+            state: target,
+          });
+        }
+        return { ok: true, state: target };
+      }
       continue;
     }
 

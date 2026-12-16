@@ -8,6 +8,10 @@ import type {
 import type { GitEvent } from './git-state.js';
 import { stateFromGitEvent } from './git-state.js';
 import { isHoldingState } from './session-claims.js';
+import {
+  isOwnerNotifyState,
+  type CoordinatorHooks,
+} from '../notifications/types.js';
 
 export type NextTurn = 'WORKER' | 'REVIEWER' | 'OWNER' | 'NONE';
 
@@ -142,6 +146,7 @@ export async function handoffChange(
   role: AgentRole,
   input: HandoffInput,
   stopRuleRounds = 3,
+  hooks: CoordinatorHooks = {},
 ): Promise<HandoffOutcome> {
   if (agent.projectId === null) {
     return { ok: false, code: 'INVALID_ARGUMENT', message: 'Agent has no project' };
@@ -252,6 +257,16 @@ export async function handoffChange(
       throw error;
     }
     if (!applied) continue;
+
+    if (stateChanged && isOwnerNotifyState(nextState)) {
+      hooks.onOwnerNotify?.({
+        projectId,
+        changeName: input.changeName,
+        round: input.round,
+        state: nextState,
+        reason: nextState === 'BLOCKED' ? input.summary : null,
+      });
+    }
 
     return {
       ok: true,

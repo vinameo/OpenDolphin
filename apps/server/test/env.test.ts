@@ -15,6 +15,10 @@ describe('parseEnv', () => {
       LEASE_MINUTES: 120,
       STOP_RULE_ROUNDS: 3,
       OAUTH_ALLOWED_REDIRECTS: ['https://antigravity.google/oauth-callback'],
+      NOTIFY_KIND: 'none',
+      NOTIFY_URL: '',
+      NOTIFY_TELEGRAM_TOKEN: '',
+      NOTIFY_TELEGRAM_CHAT_ID: '',
     });
   });
 
@@ -60,6 +64,85 @@ describe('parseEnv', () => {
     'rejects %s=%s', (name, value) => {
       expect(() => parseEnv({ ...valid, [name]: value })).toThrow(name);
     });
+});
+
+describe('notification environment', () => {
+  it('accepts all five NOTIFY_KIND values', () => {
+    expect(parseEnv({ ...valid, NOTIFY_KIND: 'none' }).NOTIFY_KIND).toBe('none');
+    for (const kind of ['ntfy', 'discord', 'slack'] as const) {
+      expect(parseEnv({
+        ...valid,
+        NOTIFY_KIND: kind,
+        NOTIFY_URL: 'http://127.0.0.1:9999/hook',
+      }).NOTIFY_KIND).toBe(kind);
+    }
+    expect(parseEnv({
+      ...valid,
+      NOTIFY_KIND: 'telegram',
+      NOTIFY_TELEGRAM_TOKEN: 'token-value',
+      NOTIFY_TELEGRAM_CHAT_ID: 'chat-value',
+    }).NOTIFY_KIND).toBe('telegram');
+  });
+
+  it.each(['ntfy', 'discord', 'slack'] as const)(
+    'refuses to start without NOTIFY_URL for %s and names it',
+    (kind) => {
+      expect(() => parseEnv({ ...valid, NOTIFY_KIND: kind })).toThrow(
+        `NOTIFY_URL: is required when NOTIFY_KIND=${kind}`,
+      );
+      expect(() => parseEnv({ ...valid, NOTIFY_KIND: kind, NOTIFY_URL: '   ' })).toThrow(
+        `NOTIFY_URL: is required when NOTIFY_KIND=${kind}`,
+      );
+      expect(() => parseEnv({ ...valid, NOTIFY_KIND: kind, NOTIFY_URL: 'not-a-url' })).toThrow(
+        'NOTIFY_URL: must be an http(s) URL',
+      );
+    },
+  );
+
+  it('refuses to start without both telegram variables and names both', () => {
+    expect(() => parseEnv({ ...valid, NOTIFY_KIND: 'telegram' })).toThrow(
+      /NOTIFY_TELEGRAM_TOKEN[^]*NOTIFY_TELEGRAM_CHAT_ID/,
+    );
+    expect(() => parseEnv({
+      ...valid,
+      NOTIFY_KIND: 'telegram',
+      NOTIFY_TELEGRAM_TOKEN: '   ',
+      NOTIFY_TELEGRAM_CHAT_ID: '123',
+    })).toThrow('NOTIFY_TELEGRAM_TOKEN: is required when NOTIFY_KIND=telegram');
+    expect(() => parseEnv({
+      ...valid,
+      NOTIFY_KIND: 'telegram',
+      NOTIFY_TELEGRAM_TOKEN: 'token-value',
+      NOTIFY_TELEGRAM_CHAT_ID: '',
+    })).toThrow('NOTIFY_TELEGRAM_CHAT_ID: is required when NOTIFY_KIND=telegram');
+  });
+
+  it('does not print the URL or telegram token when validation fails', () => {
+    const secretUrl = 'ftp://secret-host.invalid/hook?token=url-token-secret';
+    let message = '';
+    try {
+      parseEnv({ ...valid, NOTIFY_KIND: 'ntfy', NOTIFY_URL: secretUrl });
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toContain('NOTIFY_URL');
+    expect(message).not.toContain(secretUrl);
+    expect(message).not.toContain('url-token-secret');
+
+    const telegramToken = 'telegram-token-secret';
+    let telegramMessage = '';
+    try {
+      parseEnv({
+        ...valid,
+        NOTIFY_KIND: 'telegram',
+        NOTIFY_TELEGRAM_TOKEN: telegramToken,
+        NOTIFY_TELEGRAM_CHAT_ID: '',
+      });
+    } catch (error) {
+      telegramMessage = (error as Error).message;
+    }
+    expect(telegramMessage).not.toContain(telegramToken);
+  });
 });
 
 describe('parseDatabaseUrl', () => {
