@@ -27,13 +27,21 @@ test('both containers are healthy', () => {
   assert.deepEqual(rows, ['server healthy', 'web healthy']);
 });
 
-test('pages go to the web app and cannot be framed', async () => {
+test('pages go to the web app, cannot be framed and carry security headers', async () => {
   for (const path of ['/connect/login?req_id=x', '/connect/consent?req_id=x']) {
     const response = await fetch(base + path);
     assert.equal(response.status, 200);
     assert.match(await response.text(), /<div id="root">/);
-    assert.equal(response.headers.get('content-security-policy'), "frame-ancestors 'none'");
+    const csp = response.headers.get('content-security-policy') ?? '';
+    assert.match(csp, /default-src 'self'/);
+    assert.match(csp, /frame-ancestors 'none'/);
+    assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
+    assert.doesNotMatch(response.headers.get('server') ?? '', /nginx\//i);
   }
+  const health = await fetch(base + '/healthz');
+  assert.equal(health.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(health.headers.get('referrer-policy'), 'no-referrer');
 });
 
 test('API paths go to NestJS', async () => {

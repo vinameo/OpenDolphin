@@ -4,6 +4,8 @@ import {
   consentQuestion,
   EXPIRED_MESSAGE,
   isRole,
+  isSafeConsentRedirect,
+  isSafeLoginRedirect,
   loginErrorMessage,
   roleView,
   type Role,
@@ -12,6 +14,8 @@ import {
 interface RequestInfo {
   clientName: string;
   redirectHost: string;
+  redirectOrigin: string;
+  isLoopbackRedirect: boolean;
   role: Role;
   expiresAt: string;
 }
@@ -52,6 +56,11 @@ function readRequestInfo(data: unknown): RequestInfo | null {
   return {
     clientName: record.clientName,
     redirectHost: record.redirectHost,
+    redirectOrigin:
+      typeof record.redirectOrigin === 'string' && record.redirectOrigin.length > 0
+        ? record.redirectOrigin
+        : record.redirectHost,
+    isLoopbackRedirect: record.isLoopbackRedirect === true,
     role: record.role,
     expiresAt: record.expiresAt,
   };
@@ -123,7 +132,7 @@ function LoginPage() {
     try {
       const result = await postJson('/oauth/login', { reqId, username, password });
       const redirectUrl = result.ok ? readRedirectUrl(result.data) : null;
-      if (redirectUrl) {
+      if (redirectUrl && isSafeLoginRedirect(redirectUrl)) {
         window.location.assign(redirectUrl);
         return;
       }
@@ -157,9 +166,10 @@ function LoginPage() {
             <input
               name="username"
               autoComplete="username"
+              maxLength={100}
               value={username}
               onChange={(event) => setUsername(event.target.value)}
-              className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"
+              className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2.5"
               required
             />
           </label>
@@ -169,16 +179,17 @@ function LoginPage() {
               name="password"
               type="password"
               autoComplete="current-password"
+              maxLength={256}
               value={password}
               onChange={(event) => setPassword(event.target.value)}
-              className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"
+              className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2.5"
               required
             />
           </label>
           <button
             type="submit"
             disabled={submitting}
-            className="w-full rounded-md bg-slate-900 px-4 py-2 font-semibold text-white disabled:opacity-60"
+            className="w-full rounded-md bg-slate-900 px-4 py-2.5 font-semibold text-white disabled:opacity-60"
           >
             Tiếp tục
           </button>
@@ -229,7 +240,7 @@ function ConsentPage() {
     try {
       const result = await postJson('/oauth/consent', { reqId, allow });
       const redirectUrl = result.ok ? readRedirectUrl(result.data) : null;
-      if (redirectUrl) {
+      if (redirectUrl && isSafeConsentRedirect(redirectUrl)) {
         window.location.assign(redirectUrl);
         return;
       }
@@ -261,14 +272,19 @@ function ConsentPage() {
             {role.label}
           </div>
           <p className="mt-4 text-sm text-slate-600">
-            Địa chỉ nhận mã: <code className="rounded bg-slate-100 px-1 py-0.5">{info.redirectHost}</code>
+            Địa chỉ nhận mã: <code className="rounded bg-slate-100 px-1 py-0.5">{info.redirectOrigin}</code>
           </p>
+          {info.isLoopbackRedirect && (
+            <p className="mt-3 rounded-md border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-900">
+              Lưu ý: Mã xác thực sẽ được gửi về cổng cục bộ (HTTP loopback) trên máy này. Chỉ cho phép nếu chính bạn vừa khởi tạo kết nối.
+            </p>
+          )}
           <div className="mt-6 flex gap-3">
             <button
               type="button"
               disabled={submitting}
               onClick={() => void decide(true)}
-              className="flex-1 rounded-md bg-slate-900 px-4 py-2 font-semibold text-white disabled:opacity-60"
+              className="flex-1 rounded-md bg-slate-900 px-4 py-2.5 font-semibold text-white disabled:opacity-60"
             >
               Cho phép
             </button>
@@ -276,7 +292,7 @@ function ConsentPage() {
               type="button"
               disabled={submitting}
               onClick={() => void decide(false)}
-              className="flex-1 rounded-md border border-slate-300 px-4 py-2 font-semibold text-slate-700 disabled:opacity-60"
+              className="flex-1 rounded-md border border-slate-300 px-4 py-2.5 font-semibold text-slate-700 disabled:opacity-60"
             >
               Từ chối
             </button>
@@ -296,7 +312,7 @@ export function App() {
 
   return (
     <main className="mx-auto max-w-md p-8">
-      <p className="text-2xl font-semibold">OpenDolphin</p>
+      <h1 className="text-2xl font-semibold">OpenDolphin</h1>
       {content}
     </main>
   );

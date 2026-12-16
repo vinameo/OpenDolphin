@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs';
+import { chmodSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 
@@ -14,7 +14,8 @@ export function databaseFilePath(databaseUrl: string): string {
 export function backupDatabase(databaseUrl: string, now = new Date()): string {
   const source = databaseFilePath(databaseUrl);
   const backupDir = path.join(path.dirname(source), 'backup');
-  mkdirSync(backupDir, { recursive: true });
+  mkdirSync(backupDir, { recursive: true, mode: 0o700 });
+  chmodSync(backupDir, 0o700);
   const stamp = now.toISOString().replace(/[:.]/g, '-');
   const destination = path.join(backupDir, `${stamp}.db`);
 
@@ -26,5 +27,6 @@ export function backupDatabase(databaseUrl: string, now = new Date()): string {
   } finally {
     db.close();
   }
+  chmodSync(destination, 0o600);
   return destination;
 }

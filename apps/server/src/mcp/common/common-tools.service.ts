@@ -18,17 +18,20 @@ import {
 import { AgentContextService } from './agent-context.service.js';
 import { grantIdFromContext, toolError } from './tool-result.js';
 
+const SINGLE_LINE_SAFE = /^[^\u0000-\u001f\u007f]+$/;
+const agentIdSchema = z.string().min(1).max(64);
+
 const registerSchema = z.object({
-  repoUrl: z.string().min(1).max(500),
-  hostname: z.string().min(1).max(200),
-  workspace: z.string().min(1).max(500),
-  baseBranch: z.string().min(1).max(200),
-  mergeBranch: z.string().min(1).max(200),
+  repoUrl: z.string().min(1).max(500).regex(SINGLE_LINE_SAFE),
+  hostname: z.string().min(1).max(200).regex(SINGLE_LINE_SAFE),
+  workspace: z.string().min(1).max(500).regex(SINGLE_LINE_SAFE),
+  baseBranch: z.string().min(1).max(200).regex(SINGLE_LINE_SAFE),
+  mergeBranch: z.string().min(1).max(200).regex(SINGLE_LINE_SAFE),
   gitState: gitStateSchema.optional(),
 });
 
 const statusSchema = z.object({
-  agentId: z.string().min(1),
+  agentId: agentIdSchema,
   changeName: z.string().regex(CHANGE_NAME_PATTERN).max(100).optional(),
   history: z.boolean().optional(),
 });
@@ -36,30 +39,30 @@ const statusSchema = z.object({
 const changeNameSchema = z.string().regex(CHANGE_NAME_PATTERN).max(100);
 
 const waitSchema = z.object({
-  agentId: z.string().min(1),
+  agentId: agentIdSchema,
   changeName: changeNameSchema.optional(),
 });
 
 const acquireSchema = z.object({
-  agentId: z.string().min(1),
+  agentId: agentIdSchema,
   changeName: changeNameSchema.optional(),
 });
 
 const heartbeatSchema = z.object({
-  agentId: z.string().min(1),
+  agentId: agentIdSchema,
   changeName: changeNameSchema,
   note: z.string().max(1000).optional(),
 });
 
 const controlSchema = z.object({
-  agentId: z.string().min(1),
+  agentId: agentIdSchema,
   changeName: changeNameSchema,
   action: z.enum(['RELEASE', 'BLOCK', 'RESUME', 'DROP']),
   reason: z.string().min(1).max(1000),
 });
 
 const handoffSchema = gitStateSchema.extend({
-  agentId: z.string().min(1),
+  agentId: agentIdSchema,
   summary: z.string().min(5).max(1000),
 });
 
@@ -165,6 +168,9 @@ export class CommonToolsService {
           throw error;
         }
       }
+    }
+    if (agent.projectId !== null && agent.projectId !== project.id) {
+      await this.sessions.releaseAllForAgentInProject(agent.id, agent.projectId);
     }
     if (agent.lastSeenAt.getTime() !== now.getTime() || agent.projectId !== project.id) {
       agent = await this.prisma.agentInstance.update({

@@ -934,6 +934,66 @@ describe('dolphin_status and session:list', () => {
     }
   });
 
+  it('caps history at the latest 500 events in chronological order', async () => {
+    const baseUrl = await startServer();
+    await seedUser();
+    const worker = await obtainToken(baseUrl, 'worker');
+    const connected = await connectWithToken(`${baseUrl}/worker/mcp`, worker.accessToken);
+    try {
+      const registered = await register(connected.client, {
+        gitState: gitState('history-cap', 'SPEC_APPROVED', 1, 1),
+      });
+      const agentId = stringField(registered.payload, 'agentId');
+      const projectId = stringField(registered.payload, 'projectId');
+
+      const db = createPrismaClient(temp.url);
+      const baseTime = new Date('2026-01-01T00:00:00.000Z').getTime();
+      try {
+        const session = await db.changeSession.findFirstOrThrow({
+          where: { projectId, changeName: 'history-cap' },
+        });
+        await db.sessionEvent.deleteMany({ where: { sessionId: session.id } });
+        await db.sessionEvent.createMany({
+          data: Array.from({ length: 520 }, (_, index) => ({
+            sessionId: session.id,
+            event: 'SYNCED_FROM_GIT' as const,
+            toState: 'BUILDING' as const,
+            round: index + 1,
+            summary: `event-${index}`,
+            createdAt: new Date(baseTime + index * 1000),
+          })),
+        });
+      } finally {
+        await db.$disconnect();
+      }
+
+      const expected = Array.from({ length: 500 }, (_, index) => `event-${index + 20}`);
+      const detailResult = await connected.client.callTool({
+        name: 'dolphin_status',
+        arguments: { agentId, changeName: 'history-cap', history: true },
+      });
+      expect(detailResult.isError).not.toBe(true);
+      const detailHistory = parseToolPayload(detailResult).history as Record<string, unknown>[];
+      expect(detailHistory).toHaveLength(500);
+      expect(detailHistory.map((event) => (event.summary as { text: string }).text)).toEqual(expected);
+
+      const listResult = await connected.client.callTool({
+        name: 'dolphin_status',
+        arguments: { agentId, history: true },
+      });
+      expect(listResult.isError).not.toBe(true);
+      const sessions = parseToolPayload(listResult).sessions as Record<string, unknown>[];
+      const listed = sessions.find((item) => item.changeName === 'history-cap');
+      expect(listed).toBeDefined();
+      const listHistory = listed!.history as Record<string, unknown>[];
+      expect(listHistory).toHaveLength(500);
+      expect(listHistory.map((event) => (event.summary as { text: string }).text)).toEqual(expected);
+    } finally {
+      await connected.client.close();
+      await connected.transport.close();
+    }
+  });
+
   it('lists only the registering project for an agent registered without gitState', async () => {
     const baseUrl = await startServer();
     await seedUser();

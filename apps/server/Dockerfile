@@ -16,4 +16,4 @@ COPY --from=build /repo/apps/server/prisma.config.ts ./prisma.config.ts
 # A new named volume takes over this owner
 RUN mkdir /data && chown node:node /data
 USER node
-CMD ["sh", "-c", "npx prisma migrate deploy && exec node dist/main.js"]
+CMD ["sh", "-c", "./node_modules/.bin/prisma migrate deploy && exec node dist/main.js"]

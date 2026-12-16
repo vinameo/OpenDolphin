@@ -26,6 +26,8 @@ export interface ExchangeInput {
 
 export class CodeExchangeError extends Error {}
 
+const PKCE_VERIFIER_PATTERN = /^[A-Za-z0-9._~-]{43,128}$/;
+
 function sha256(value: string): string {
   return createHash('sha256').update(value).digest('hex');
 }
@@ -50,6 +52,9 @@ export async function claimAuthorizationCode(
   }
   if (input.clientId !== request.clientId || input.redirectUri !== request.redirectUri) {
     throw new CodeExchangeError('Invalid or expired authorization code');
+  }
+  if (!PKCE_VERIFIER_PATTERN.test(input.codeVerifier)) {
+    throw new CodeExchangeError('PKCE verification failed');
   }
 
   const computedChallenge = createHash('sha256').update(input.codeVerifier).digest('base64url');

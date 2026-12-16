@@ -36,8 +36,27 @@ export type AcquireOutcome =
   | { claimed: true; session: ChangeSession; leaseExpiresAt: Date }
   | { claimed: false; session: ChangeSession | null };
 
+class DuplicateLeaseError extends Error {}
+
 function leaseFrom(now: Date, leaseMs: number): Date {
   return new Date(now.getTime() + leaseMs);
+}
+
+async function holdsAnotherActiveSession(
+  db: Pick<PrismaClient, 'changeSession'>,
+  agentId: string,
+  excludeSessionId: string | undefined,
+  now: Date,
+): Promise<boolean> {
+  const count = await db.changeSession.count({
+    where: {
+      holderId: agentId,
+      state: { in: HOLDING_STATES },
+      leaseExpiresAt: { gt: now },
+      ...(excludeSessionId ? { id: { not: excludeSessionId } } : {}),
+    },
+  });
+  return count > 0;
 }
 
 export async function acquireChange(
@@ -74,6 +93,11 @@ async function acquireWorker(
     });
     if (!session) return { claimed: false, session: null };
 
+    // Spec 01 section 3: one agent window (one checkout) may hold at most one change at a time.
+    if (await holdsAnotherActiveSession(db, agent.id, session.id, now)) {
+      return { claimed: false, session };
+    }
+
     let targetState: ChangeState;
     let stateChanged = false;
     if (session.state === 'READY_TO_BUILD') {
@@ -100,29 +124,47 @@ async function acquireWorker(
       version: { increment: 1 },
       ...(stateChanged ? { readyAt: now } : {}),
     };
-    const applied = await db.$transaction(async (tx) => {
-      const { count } = await tx.changeSession.updateMany({
-        where: { id: session.id, version: session.version },
-        data,
-      });
-      if (count !== 1) return false;
-      if (stateChanged) {
-        await tx.sessionEvent.create({
-          data: {
-            sessionId: session.id,
-            event: 'ACQUIRED',
-            fromState: session.state,
-            toState: targetState,
-            round: session.round,
-            commitSha: session.expectedSha,
-            reportFile: session.reportFile,
-            agentId: agent.id,
+    let applied: 'ok' | 'conflict' | 'held_other' = 'conflict';
+    try {
+      applied = await db.$transaction(async (tx) => {
+        // Optimistic lock write MUST be the first statement in the transaction on SQLite.
+        const { count } = await tx.changeSession.updateMany({
+          where: { id: session.id, version: session.version },
+          data,
+        });
+        if (count !== 1) return 'conflict';
+        const activeCount = await tx.changeSession.count({
+          where: {
+            holderId: agent.id,
+            state: { in: HOLDING_STATES },
+            leaseExpiresAt: { gt: now },
           },
         });
-      }
-      return true;
-    });
-    if (applied) {
+        if (activeCount > 1) throw new DuplicateLeaseError();
+        if (stateChanged) {
+          await tx.sessionEvent.create({
+            data: {
+              sessionId: session.id,
+              event: 'ACQUIRED',
+              fromState: session.state,
+              toState: targetState,
+              round: session.round,
+              commitSha: session.expectedSha,
+              reportFile: session.reportFile,
+              agentId: agent.id,
+            },
+          });
+        }
+        return 'ok';
+      });
+    } catch (error) {
+      if (error instanceof DuplicateLeaseError) applied = 'held_other';
+      else throw error;
+    }
+    if (applied === 'held_other') {
+      return { claimed: false, session };
+    }
+    if (applied === 'ok') {
       const version = session.version + 1;
       hooks.onChange?.({
         projectId,
@@ -172,6 +214,16 @@ async function acquireReviewer(
     let stateChanged = false;
 
     if (!candidate) {
+      if (await holdsAnotherActiveSession(db, agent.id, undefined, now)) {
+        const existing =
+          changeName === undefined
+            ? null
+            : await db.changeSession.findUnique({
+                where: { projectId_changeName: { projectId, changeName } },
+              });
+        return { claimed: false, session: existing };
+      }
+
       candidate = await db.changeSession.findFirst({
         where: {
           projectId,
@@ -200,39 +252,59 @@ async function acquireReviewer(
         return { claimed: false, session: existing };
       }
       stateChanged = candidate.state === 'READY_FOR_REVIEW';
+    } else if (await holdsAnotherActiveSession(db, agent.id, candidate.id, now)) {
+      return { claimed: false, session: candidate };
     }
 
     const targetState: ChangeState = 'REVIEWING';
     const leaseExpiresAt = leaseFrom(now, leaseMs);
-    const applied = await db.$transaction(async (tx) => {
-      const { count } = await tx.changeSession.updateMany({
-        where: { id: candidate.id, version: candidate.version },
-        data: {
-          state: targetState,
-          holderId: agent.id,
-          leaseExpiresAt,
-          version: { increment: 1 },
-          ...(stateChanged ? { readyAt: now } : {}),
-        },
-      });
-      if (count !== 1) return false;
-      if (stateChanged) {
-        await tx.sessionEvent.create({
+    let applied: 'ok' | 'conflict' | 'held_other' = 'conflict';
+    try {
+      applied = await db.$transaction(async (tx) => {
+        // Optimistic lock write MUST be the first statement in the transaction on SQLite.
+        const { count } = await tx.changeSession.updateMany({
+          where: { id: candidate.id, version: candidate.version },
           data: {
-            sessionId: candidate.id,
-            event: 'ACQUIRED',
-            fromState: candidate.state,
-            toState: targetState,
-            round: candidate.round,
-            commitSha: candidate.expectedSha,
-            reportFile: candidate.reportFile,
-            agentId: agent.id,
+            state: targetState,
+            holderId: agent.id,
+            leaseExpiresAt,
+            version: { increment: 1 },
+            ...(stateChanged ? { readyAt: now } : {}),
           },
         });
-      }
-      return true;
-    });
-    if (applied) {
+        if (count !== 1) return 'conflict';
+        const activeCount = await tx.changeSession.count({
+          where: {
+            holderId: agent.id,
+            state: { in: HOLDING_STATES },
+            leaseExpiresAt: { gt: now },
+          },
+        });
+        if (activeCount > 1) throw new DuplicateLeaseError();
+        if (stateChanged) {
+          await tx.sessionEvent.create({
+            data: {
+              sessionId: candidate.id,
+              event: 'ACQUIRED',
+              fromState: candidate.state,
+              toState: targetState,
+              round: candidate.round,
+              commitSha: candidate.expectedSha,
+              reportFile: candidate.reportFile,
+              agentId: agent.id,
+            },
+          });
+        }
+        return 'ok';
+      });
+    } catch (error) {
+      if (error instanceof DuplicateLeaseError) applied = 'held_other';
+      else throw error;
+    }
+    if (applied === 'held_other') {
+      return { claimed: false, session: changeName === undefined ? null : candidate };
+    }
+    if (applied === 'ok') {
       const version = candidate.version + 1;
       hooks.onChange?.({
         projectId,

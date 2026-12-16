@@ -93,12 +93,19 @@ async function readPassword(input: NodeJS.ReadableStream, stderr: CliIo['stderr'
   return password;
 }
 
+const USERNAME_CLI_PATTERN = /^[^\s\u0000-\u001f\u007f]{1,100}$/;
+
+function sanitizeTerminalField(value: string): string {
+  return value.replace(/[\u0000-\u001f\u007f]+/g, ' ');
+}
+
 async function setUser(io: CliIo, args: string[]): Promise<void> {
-  const username = args[0];
-  if (!username || /\s/.test(username)) throw new CliError('Usage: user:set <username>');
+  const username = args[0]?.trim() ?? '';
+  if (!USERNAME_CLI_PATTERN.test(username)) throw new CliError('Usage: user:set <username>');
 
   const password = await readPassword(io.stdin, io.stderr);
   if (password.length < 12) throw new CliError('Password must be at least 12 characters');
+  if (password.length > 256) throw new CliError('Password must be at most 256 characters');
   const passwordHash = await argon2.hash(password, { type: argon2.argon2id });
 
   const db = createPrismaClient(parseDatabaseUrl(io.env));
@@ -189,7 +196,7 @@ async function listGrants(io: CliIo, args: string[]): Promise<void> {
     for (const grant of grants) {
       const status = grant.revokedAt ? `revoked ${grant.revokedAt.toISOString()}` : 'active';
       io.stdout.write(
-        `${grant.id}\t${grant.user.username}\t${grant.client.name}\t${grant.role}\t${grant.resource}\t${status}\n`,
+        `${grant.id}\t${sanitizeTerminalField(grant.user.username)}\t${sanitizeTerminalField(grant.client.name)}\t${grant.role}\t${sanitizeTerminalField(grant.resource)}\t${status}\n`,
       );
     }
   } finally {
@@ -243,12 +250,12 @@ async function listSessions(io: CliIo, args: string[]): Promise<void> {
     });
     for (const session of sessions) {
       const holder = session.holder
-        ? `${session.holder.id} ${session.holder.hostname} ${session.holder.workspace}`
+        ? `${session.holder.id} ${sanitizeTerminalField(session.holder.hostname)} ${sanitizeTerminalField(session.holder.workspace)}`
         : '-';
       const lastSeen = session.holder ? session.holder.lastSeenAt.toISOString() : '-';
       const lease = session.leaseExpiresAt ? session.leaseExpiresAt.toISOString() : '-';
       io.stdout.write(
-        `${session.project.slug}\t${session.changeName}\t${session.state}\tround=${session.round}\tholder=${holder}\tlastSeen=${lastSeen}\tlease=${lease}\n`,
+        `${sanitizeTerminalField(session.project.slug)}\t${sanitizeTerminalField(session.changeName)}\t${session.state}\tround=${session.round}\tholder=${holder}\tlastSeen=${lastSeen}\tlease=${lease}\n`,
       );
     }
   } finally {

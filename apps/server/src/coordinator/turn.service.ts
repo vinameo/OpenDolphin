@@ -17,6 +17,7 @@ import {
 
 export const TURN_RECHECK_MS = 30_000;
 export const TURN_MAX_HOLD_SEC = 50;
+const TOUCH_MIN_INTERVAL_MS = 4_000;
 
 interface TicketIdentity {
   agentId: string;
@@ -24,6 +25,7 @@ interface TicketIdentity {
   projectId: string | null;
   role: AgentRole;
   waitChangeName: string | null;
+  lastSeenAt: Date;
 }
 
 type ActiveRequest = { promise: Promise<void>; finish: () => void };
@@ -79,10 +81,12 @@ export class TurnService implements OnModuleDestroy {
       projectId: agent.projectId,
       role: agent.grant.role,
       waitChangeName: agent.waitChangeName,
+      lastSeenAt: agent.lastSeenAt,
     };
   }
 
   private async touch(identity: TicketIdentity, now: Date): Promise<void> {
+    if (now.getTime() - identity.lastSeenAt.getTime() < TOUCH_MIN_INTERVAL_MS) return;
     await Promise.all([
       this.prisma.agentInstance.update({
         where: { id: identity.agentId },

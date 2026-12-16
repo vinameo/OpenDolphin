@@ -4,6 +4,8 @@ import {
   EXPIRED_MESSAGE,
   consentErrorMessage,
   consentQuestion,
+  isSafeConsentRedirect,
+  isSafeLoginRedirect,
   loginErrorMessage,
   roleView,
 } from '../src/view-model.ts';
@@ -49,4 +51,16 @@ test('consent shows clear errors for a missing session and an expired request', 
   );
   assert.match(consentErrorMessage(401, { error: 'invalid_session' }), /Antigravity/);
   assert.equal(consentErrorMessage(410, { error: 'request_expired' }), EXPIRED_MESSAGE);
+});
+
+test('redirect helpers block unsafe schemes and unexpected login targets', () => {
+  assert.equal(isSafeLoginRedirect('/connect/consent?req_id=req_123-abc'), true);
+  assert.equal(isSafeLoginRedirect('https://evil.example/connect/consent?req_id=1'), false);
+  assert.equal(isSafeLoginRedirect('//evil.example/connect/consent?req_id=1'), false);
+  assert.equal(isSafeLoginRedirect('javascript:alert(1)'), false);
+
+  assert.equal(isSafeConsentRedirect('https://antigravity.google/oauth-callback?code=abc'), true);
+  assert.equal(isSafeConsentRedirect('http://127.0.0.1:4321/cb?code=abc'), true);
+  assert.equal(isSafeConsentRedirect('javascript:alert(1)'), false);
+  assert.equal(isSafeConsentRedirect('data:text/html,<script>alert(1)</script>'), false);
 });

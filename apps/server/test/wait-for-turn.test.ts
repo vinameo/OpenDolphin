@@ -1275,6 +1275,59 @@ describe('/api/turn tickets and waking', () => {
     }
   });
 
+  it('does not write lastSeenAt when it was updated less than 4 seconds ago', async () => {
+    const { baseUrl } = await startServer();
+    await seedUser();
+    const workerToken = await obtainToken(baseUrl, 'worker');
+    const conn = await connectWithToken(`${baseUrl}/worker/mcp`, workerToken.accessToken);
+    try {
+      const reg = await register(conn.client, '/worker', {
+        gitState: gitState('fresh-seen', 'MERGED_FOR_UAT', 1, 1),
+      });
+      const agentId = stringField(reg, 'agentId');
+      const wait = await callTool(conn.client, 'dolphin_wait', {
+        agentId,
+        changeName: 'fresh-seen',
+      });
+      const ticket = stringField(wait.payload, 'ticket');
+
+      const fresh = new Date(Date.now() - 500);
+      const db = createPrismaClient(temp.url);
+      try {
+        const agent = await db.agentInstance.findUniqueOrThrow({ where: { id: agentId } });
+        await db.agentInstance.update({
+          where: { id: agentId },
+          data: { lastSeenAt: fresh },
+        });
+        await db.oAuthGrant.update({
+          where: { id: agent.grantId },
+          data: { lastSeenAt: fresh },
+        });
+      } finally {
+        await db.$disconnect();
+      }
+
+      const response = await fetch(`${baseUrl}/api/turn?hold=0`, {
+        headers: { Authorization: `Bearer ${ticket}` },
+      });
+      expect(response.status).toBe(200);
+      expect(await jsonObject(response)).toMatchObject({ status: 'WAIT' });
+
+      const dbCheck = createPrismaClient(temp.url);
+      try {
+        const agent = await dbCheck.agentInstance.findUniqueOrThrow({ where: { id: agentId } });
+        const grant = await dbCheck.oAuthGrant.findUniqueOrThrow({ where: { id: agent.grantId } });
+        expect(agent.lastSeenAt.getTime()).toBe(fresh.getTime());
+        expect(grant.lastSeenAt.getTime()).toBe(fresh.getTime());
+      } finally {
+        await dbCheck.$disconnect();
+      }
+    } finally {
+      await conn.client.close();
+      await conn.transport.close();
+    }
+  });
+
   it('returns WAIT for held requests when the server shuts down', async () => {
     const { baseUrl, app } = await startServer();
     await seedUser();

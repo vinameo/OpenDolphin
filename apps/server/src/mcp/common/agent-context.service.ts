@@ -35,7 +35,7 @@ export class AgentContextService {
       where: { id: grantId },
       data: { lastSeenAt: now },
     });
-    await this.sessions.renewLeasesForAgent(agent.id);
+    await this.sessions.renewLeasesForAgent(agent.id, agent.projectId);
     return { ok: true, agent, role: agent.grant.role };
   }
 }

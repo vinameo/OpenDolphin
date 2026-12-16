@@ -22,9 +22,11 @@ Vai trò suy từ tham số `resource` của yêu cầu authorize. Không có `r
 | `GET /oauth/authorize` | Kiểm client, `redirect_uri` khớp tuyệt đối, PKCE S256, `resource`. Chuyển tới `/connect/login?req_id=…` |
 | `POST /oauth/login` | `{ reqId, username, password }`. Đúng thì gắn user vào yêu cầu và đặt cookie HttpOnly cho `reqId` đó (mục 3) |
 | `GET /oauth/request/:reqId` | Tên client, host nhận code, vai trò, để màn hình đồng ý hiển thị |
-| `POST /oauth/consent` | Cần cookie của bước đăng nhập. Trả `redirectUrl` có `code`, `state`, `iss` |
+| `POST /oauth/consent` | Cần cookie của bước đăng nhập. Trả `redirectUrl` có `code`, `state`, `iss` và xóa cookie `dolphin_login_<reqId>` (`Max-Age=0`) ngay khi xong |
 | `POST /oauth/token` | `authorization_code` và `refresh_token` |
 | `POST /oauth/revoke` | Thu hồi grant |
+
+Các `POST /oauth/register`, `/oauth/login`, `/oauth/consent` bắt buộc `Content-Type: application/json`. Mọi `POST /oauth/*` bị từ chối `403` khi có `Sec-Fetch-Site: cross-site` hoặc `Origin` khác `PUBLIC_BASE_URL`; client gốc (native) không gửi `Origin` vẫn được phép.
 
 Trang web nằm ở `/connect/*` vì `/oauth/*` là của API. Dùng chung tiền tố thì Nginx chuyển nhầm trang đăng nhập sang API và trả 404.
 
@@ -69,9 +71,11 @@ Ai xóa được dòng thì người đó được đổi code, nên code chỉ 
 | Token gửi lên | Kết quả |
 | :--- | :--- |
 | Chưa xoay, còn hạn | Cấp token con, ghi `rotatedAt` |
-| Đã xoay trong vòng 30 giây | Cấp thêm một token con. Hai cửa sổ refresh cùng lúc đều dùng tiếp được |
+| Đã xoay trong vòng 30 giây | Cấp thêm một token con, tối đa 8 token con trong cửa sổ 30 giây. Hai cửa sổ refresh cùng lúc đều dùng tiếp được |
 | Đã xoay quá 30 giây | Nghi lộ token: thu hồi cả grant |
 | Không có hoặc hết hạn | Từ chối |
+
+Khi gọi `grant_type=refresh_token`, bắt buộc gửi `client_id` khớp với grant (kể cả nhánh xoay song song).
 
 Mọi trường hợp từ chối trả **HTTP 400** `invalid_grant`, theo RFC 6749. Xoay token bằng `updateMany({ where: { id, rotatedAt: null } })` ở đầu transaction: `count === 0` nghĩa là token vừa bị xoay, đọc lại rồi xử lý theo bảng. Xóa token hết hạn mỗi ngày.
 

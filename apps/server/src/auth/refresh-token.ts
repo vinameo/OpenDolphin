@@ -4,6 +4,7 @@ import type { Prisma } from '../generated/prisma/client.js';
 
 export const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const REFRESH_REUSE_WINDOW_MS = 30 * 1000;
+export const MAX_REFRESH_REUSE_CHILDREN = 8;
 
 export type RefreshTokenWriter = Pick<Prisma.TransactionClient, 'refreshToken'>;
 
@@ -46,9 +47,11 @@ function rejected(description: string): { kind: 'rejected'; description: string 
 }
 
 /**
- * Rotates a refresh token per spec 04 section 4. The rotation update is the first statement of the
- * transaction, so concurrent refreshes serialize on the SQLite write lock instead of failing with
- * SQLITE_BUSY. A token reused more than 30 seconds after its rotation revokes the whole grant.
+ * Rotates a refresh token per spec 04 section 4 and OAuth 2.1 public-client binding (client_id
+ * required). The rotation update is the first statement of the transaction, so concurrent refreshes
+ * serialize on the SQLite write lock instead of failing with SQLITE_BUSY. A token reused more than
+ * 30 seconds after its rotation revokes the whole grant; within 30 seconds at most
+ * MAX_REFRESH_REUSE_CHILDREN child tokens may be minted.
  */
 export async function redeemRefreshToken(
   prisma: PrismaClient,
@@ -56,13 +59,16 @@ export async function redeemRefreshToken(
   clientId: string | undefined,
   now = new Date(),
 ): Promise<RedeemRefreshTokenResult> {
+  if (!clientId) {
+    return { ok: false, description: 'client_id is required' };
+  }
   const existing = await prisma.refreshToken.findUnique({
     where: { hash: sha256(token) },
     include: { grant: { include: { user: true } } },
   });
   if (!existing) return { ok: false, description: 'Invalid refresh token' };
   if (existing.grant.revokedAt !== null) return { ok: false, description: 'Grant was revoked' };
-  if (clientId !== undefined && clientId !== existing.grant.clientId) {
+  if (clientId !== existing.grant.clientId) {
     return { ok: false, description: 'Invalid client' };
   }
   const nowMs = now.getTime();
@@ -76,13 +82,23 @@ export async function redeemRefreshToken(
       data: { rotatedAt: now },
     });
     if (count === 1) {
-      const child = await createRefreshToken(tx, existing.grantId, now);
+      const freshGrant = await tx.oAuthGrant.findUnique({
+        where: { id: existing.grantId },
+        include: { user: true },
+      });
+      if (!freshGrant || freshGrant.revokedAt !== null) {
+        return rejected('Grant was revoked');
+      }
+      if (freshGrant.clientId !== clientId) {
+        return rejected('Invalid client');
+      }
+      const child = await createRefreshToken(tx, freshGrant.id, now);
       const grant: RefreshGrant = {
-        id: existing.grant.id,
-        clientId: existing.grant.clientId,
-        role: existing.grant.role,
-        resource: existing.grant.resource,
-        user: { username: existing.grant.user.username },
+        id: freshGrant.id,
+        clientId: freshGrant.clientId,
+        role: freshGrant.role,
+        resource: freshGrant.resource,
+        user: { username: freshGrant.user.username },
       };
       return { kind: 'ok', grant, ...child };
     }
@@ -93,6 +109,7 @@ export async function redeemRefreshToken(
     });
     if (!current) return rejected('Invalid refresh token');
     if (current.grant.revokedAt !== null) return rejected('Grant was revoked');
+    if (current.grant.clientId !== clientId) return rejected('Invalid client');
     if (current.rotatedAt === null) return rejected('Invalid refresh token');
     if (nowMs - current.rotatedAt.getTime() > REFRESH_REUSE_WINDOW_MS) {
       await tx.oAuthGrant.updateMany({
@@ -102,6 +119,18 @@ export async function redeemRefreshToken(
       return { kind: 'reused' };
     }
     if (current.expiresAt.getTime() <= nowMs) return rejected('Expired refresh token');
+
+    const siblingsInWindow = await tx.refreshToken.count({
+      where: {
+        grantId: current.grantId,
+        id: { not: current.id },
+        createdAt: { gte: current.rotatedAt },
+      },
+    });
+    if (siblingsInWindow >= MAX_REFRESH_REUSE_CHILDREN) {
+      return rejected('Refresh token reuse limit exceeded');
+    }
+
     const child = await createRefreshToken(tx, current.grantId, now);
     const grant: RefreshGrant = {
       id: current.grant.id,

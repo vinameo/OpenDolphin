@@ -355,6 +355,133 @@ class GitCommandTests(DolphinCase):
         self.assertIn(path, p.stderr)
         self.assertNotIn("\\303", p.stderr)
 
+    def test_reviewer_acquire_tracks_coder_resubmission_in_same_round(self):
+        project = self.project()
+        branch = project.branch(project.coder, "greet-staff", self.change_files(), "round 1 ready for review")
+        hand_in = project.push_commit(
+            project.coder,
+            branch,
+            {
+                "openspec/changes/greet-staff/verification.md": VERIFY_1 + "\nRe-checked.\n",
+                "server/app.py": "greet = 'hello'\n",
+            },
+            "greet-staff: round 1 ready for review (resubmission)",
+        )
+        project.checkout(project.reviewer, branch)
+        acquired = self.ok(project.reviewer, "acquire", "greet-staff", "--sha", hand_in)
+        self.assertEqual(acquired["sha"], hand_in)
+        project.push_commit(
+            project.reviewer,
+            branch,
+            {"openspec/changes/greet-staff/review.md": REVIEW_1_OK},
+            "greet-staff: review round 1 (APPROVED)",
+        )
+        handed = self.ok(project.reviewer, "handoff", "greet-staff")
+        self.assertEqual(handed["event"], "APPROVED")
+
+    def test_reviewer_code_edit_after_acquire_is_rejected(self):
+        project = self.project()
+        branch = project.branch(project.coder, "greet-staff", self.change_files(), "round 1 ready for review")
+        hand_in = git_out(project.coder, "rev-parse", f"origin/{branch}")
+        project.checkout(project.reviewer, branch)
+        self.ok(project.reviewer, "acquire", "greet-staff", "--sha", hand_in)
+        project.push_commit(
+            project.reviewer,
+            branch,
+            {
+                "openspec/changes/greet-staff/review.md": REVIEW_1_OK,
+                "server/app.py": "greet = 'edited by reviewer'\n",
+            },
+            "greet-staff: review round 1 (APPROVED)",
+        )
+        p = self.run_dolphin(project.reviewer, "handoff", "greet-staff")
+        self.assertEqual(p.returncode, 3)
+        self.assertIn("server/app.py", p.stderr)
+
+    def test_reviewer_tampering_verification_md_cannot_bypass_scope_check(self):
+        project = self.project()
+        branch = project.branch(project.coder, "greet-staff", self.change_files(), "round 1 ready for review")
+        project.checkout(project.reviewer, branch)
+        project.push_commit(
+            project.reviewer,
+            branch,
+            {
+                "openspec/changes/greet-staff/review.md": REVIEW_1_OK,
+                "openspec/changes/greet-staff/verification.md": VERIFY_1 + "\nTampered.\n",
+                "server/app.py": "greet = 'bypass'\n",
+            },
+            "greet-staff: review round 1 (APPROVED)",
+        )
+        p = self.run_dolphin(project.reviewer, "handoff", "greet-staff")
+        self.assertEqual(p.returncode, 3)
+        self.assertIn("server/app.py", p.stderr)
+        self.assertIn("openspec/changes/greet-staff/verification.md", p.stderr)
+
+    def test_reviewer_own_out_of_scope_commit_cannot_bypass_scope_check(self):
+        project = self.project()
+        branch = project.branch(project.coder, "greet-staff", self.change_files(), "round 1 ready for review")
+        project.checkout(project.reviewer, branch)
+        project.push_commit(
+            project.reviewer,
+            branch,
+            {"server/app.py": "greet = 'bypass'\n"},
+            "greet-staff: unrelated edit before review",
+        )
+        project.push_commit(
+            project.reviewer,
+            branch,
+            {"openspec/changes/greet-staff/review.md": REVIEW_1_OK},
+            "greet-staff: review round 1 (APPROVED)",
+        )
+        p = self.run_dolphin(project.reviewer, "handoff", "greet-staff")
+        self.assertEqual(p.returncode, 3)
+        self.assertIn("server/app.py", p.stderr)
+
+    def test_reviewer_later_verification_md_commit_is_rejected(self):
+        project = self.project()
+        branch = project.branch(project.coder, "greet-staff", self.change_files(), "round 1 ready for review")
+        project.checkout(project.reviewer, branch)
+        project.push_commit(
+            project.reviewer,
+            branch,
+            {"openspec/changes/greet-staff/verification.md": VERIFY_1 + "\nTampered.\n"},
+            "greet-staff: touch verification",
+        )
+        project.push_commit(
+            project.reviewer,
+            branch,
+            {"openspec/changes/greet-staff/review.md": REVIEW_1_OK},
+            "greet-staff: review round 1 (APPROVED)",
+        )
+        p = self.run_dolphin(project.reviewer, "handoff", "greet-staff")
+        self.assertEqual(p.returncode, 3)
+        self.assertIn("openspec/changes/greet-staff/verification.md", p.stderr)
+
+    def test_reviewer_merge_commit_cannot_bypass_scope_check(self):
+        project = self.project()
+        branch = project.branch(project.coder, "greet-staff", self.change_files(), "round 1 ready for review")
+        project.checkout(project.reviewer, branch)
+        tip = git_out(project.reviewer, "rev-parse", "HEAD")
+        git(project.reviewer, "switch", "-q", "-c", "review-side", tip)
+        write_file(project.reviewer, "server/app.py", "greet = 'merged in'\n")
+        add_commit(project.reviewer, "side change")
+        git(project.reviewer, "switch", "-q", branch)
+        write_file(project.reviewer, "openspec/changes/greet-staff/review.md", REVIEW_1_OK)
+        add_commit(project.reviewer, "greet-staff: review round 1 (APPROVED)")
+        git(project.reviewer, "merge", "-q", "--no-ff", "review-side", "-m", "merge side change")
+        git(project.reviewer, "push", "-q", "origin", branch)
+        p = self.run_dolphin(project.reviewer, "handoff", "greet-staff")
+        self.assertEqual(p.returncode, 3)
+        self.assertIn("server/app.py", p.stderr)
+
+    def test_invalid_change_name_is_rejected_early(self):
+        project = self.project()
+        for bad in ("--bad-flag", "UpperCase", "../escape", "bad/name"):
+            with self.subTest(bad=bad):
+                p = self.run_dolphin(project.coder, "state", "--", bad)
+                self.assertEqual(p.returncode, 1)
+                self.assertIn("invalid change name", p.stderr)
+
     def test_short_or_unknown_sha_is_rejected(self):
         project = self.project()
         branch = project.branch(project.coder, "greet-staff", self.change_files(), "round 1 ready for review")

@@ -95,7 +95,11 @@ upstream dolphin {
 server {
     listen 80;
     server_name _;
+    server_tokens off;
     root /usr/share/nginx/html;
+
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "no-referrer" always;
 
     proxy_http_version 1.1;
     proxy_set_header Host $http_host;
@@ -109,7 +113,9 @@ server {
 
     # Trang web: /connect/login, /connect/consent
     location / {
-        add_header Content-Security-Policy "frame-ancestors 'none'" always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "no-referrer" always;
         try_files $uri /index.html;
     }
 }
@@ -122,7 +128,7 @@ server {
 ```dockerfile
 RUN mkdir /data && chown node:node /data   # named volume mới nhận quyền này
 USER node
-CMD ["sh", "-c", "npx prisma migrate deploy && exec node dist/main.js"]
+CMD ["sh", "-c", "./node_modules/.bin/prisma migrate deploy && exec node dist/main.js"]
 ```
 
 `exec` để Node nhận `SIGTERM`: server trả `WAIT` cho mọi request `/api/turn` đang giữ rồi mới thoát. `dolphin.py wait` tự kết nối lại.

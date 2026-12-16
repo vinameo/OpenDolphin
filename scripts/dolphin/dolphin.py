@@ -31,6 +31,7 @@ from pathlib import Path
 import wfconfig
 
 REVIEWER_FILES = ("review.md", "tasks.md", "checks.txt", "evidence/")
+CHANGE_NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 ALLOWED = {
     "coder": {"READY_FOR_REVIEW"},
     "reviewer": {"CHANGES_REQUESTED", "APPROVED", "MERGED_FOR_UAT", "OWNER_FEEDBACK", "RELEASE_PR", "DONE"},
@@ -129,13 +130,43 @@ def event_at(ref: str, name: str, merge_ref: str, base_ref: str) -> dict:
     return {"event": "MERGED_FOR_UAT" if merged else "APPROVED", "round": rev, "reportFile": f"{base}/review.md"}
 
 
-def outside_reviewer_scope(ref: str, name: str, base_ref: str) -> list[str]:
+def validate_change_name(name: str) -> None:
+    if not name or len(name) > 100 or not CHANGE_NAME_RE.fullmatch(name):
+        die(1, f"invalid change name: {name}")
+
+
+def acquired_sha(name: str) -> str:
+    """Commit the reviewer acquired, recorded by `acquire`; empty when not recorded."""
+    p = run("config", "--local", "--get", f"dolphin.acquired.{name}")
+    return p.stdout.strip() if p.returncode == 0 else ""
+
+
+def coder_handoff_commit(ref: str, name: str, base_ref: str, rev: int) -> str:
+    """Oldest commit on base_ref..ref where verification.md reached round `rev` before review.md did."""
+    base = f"openspec/changes/{name}"
+    for sha in git("rev-list", "--first-parent", "--reverse", ref, f"^{base_ref}").splitlines():
+        ver_at = max(rounds(show(sha, f"{base}/verification.md")), default=0)
+        rev_at = max(rounds(show(sha, f"{base}/review.md")), default=0)
+        if ver_at == rev and rev_at < rev:
+            return sha
+    return ""
+
+
+def outside_reviewer_scope(ref: str, name: str, base_ref: str, rev: int) -> list[str]:
     """Files a review round may not touch, changed by the commits after the coder's hand-in.
-    Commits that came in by merging the base branch are not the reviewer's work."""
+    Commits that came in cleanly by merging the base branch are not the reviewer's work."""
     base = f"openspec/changes/{name}/"
-    since = git("log", "-1", "--format=%H", ref, "--", f"{base}verification.md")
+    since = acquired_sha(name)
+    if not since or not is_ancestor(since, ref):
+        since = coder_handoff_commit(ref, name, base_ref, rev)
+    if not since:
+        die(3, f"no coder hand-in commit found before review round {rev}")
     out = git("log", "--no-merges", "--format=", "--name-only", "-z", ref, f"^{since}", f"^{base_ref}")
-    files = sorted({f.strip("\n") for f in out.split("\0") if f.strip("\n")})
+    raw_files = set(out.split("\0"))
+    for merge_sha in git("rev-list", "--merges", ref, f"^{since}", f"^{base_ref}").splitlines():
+        combined = git("diff-tree", "--cc", "--name-only", "-z", merge_sha)
+        raw_files.update(combined.split("\0"))
+    files = sorted({f.strip("\n") for f in raw_files if f.strip("\n")})
     return [f for f in files if f != "openspec/lessons.md"
             and not any(f == base + a or (a.endswith("/") and f.startswith(base + a)) for a in REVIEWER_FILES)]
 
@@ -205,6 +236,9 @@ def main() -> int:
                           "workspace": str(root), "baseBranch": cfg.base, "mergeBranch": cfg.merge_into}))
         return 0
 
+    if args.cmd in ("state", "acquire", "handoff"):
+        validate_change_name(args.name)
+
     if args.cmd == "state":   # read only: safe in any checkout, dirty or not
         git("fetch", "--quiet", cfg.remote)
         branch = remote_branch(cfg.remote, args.name)
@@ -230,6 +264,7 @@ def main() -> int:
         git("merge", "--quiet", "--ff-only", upstream)
         if git("rev-parse", "HEAD") != tip:
             die(2, f"{branch} has local commits that are not on {cfg.remote}: push them first. Nothing was discarded")
+        git("config", "--local", f"dolphin.acquired.{args.name}", args.sha)
         newer = git("log", "--format=%h %s", f"{args.sha}..{tip}").splitlines()
         print(json.dumps({"branch": branch, "sha": tip, "newerCommits": newer}, ensure_ascii=False))
         return 0
@@ -243,7 +278,7 @@ def main() -> int:
     if found["event"] not in ALLOWED[role]:
         die(3, f"git says {found['event']} (round {found['round']}), which the {role} does not hand over")
     if role == "reviewer" and found["event"] in ("CHANGES_REQUESTED", "APPROVED"):
-        wrong = outside_reviewer_scope(upstream, args.name, f"{cfg.remote}/{cfg.base}")
+        wrong = outside_reviewer_scope(upstream, args.name, f"{cfg.remote}/{cfg.base}", found["round"])
         if wrong:
             die(3, "a review round may not change: " + ", ".join(wrong))
     git("switch", "--quiet", "--detach")

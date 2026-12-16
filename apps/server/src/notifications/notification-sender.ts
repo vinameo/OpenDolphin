@@ -33,6 +33,17 @@ function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function isRetryableStatus(status: number): boolean {
+  return status === 408 || status === 429 || status >= 500;
+}
+
+function backoffDelayMs(baseDelayMs: number, attempt: number): number {
+  const exponential = baseDelayMs * 2 ** (attempt - 1);
+  if (baseDelayMs <= 5) return exponential;
+  const jitter = Math.floor(Math.random() * Math.max(1, Math.floor(baseDelayMs * 0.25)));
+  return exponential + jitter;
+}
+
 export function safeErrorLabel(error: unknown): string {
   if (error instanceof Error) {
     const name = /^[A-Za-z0-9_:-]+$/.test(error.name) ? error.name : 'Error';
@@ -147,7 +158,7 @@ export class NotificationSender {
               `attempt=${attempt}/${this.maxAttempts}, status=${response.status}, ` +
               `reason=${safeErrorLabel(error)})`,
           );
-          if (attempt < this.maxAttempts) await this.sleep(this.retryDelayMs);
+          if (attempt < this.maxAttempts) await this.sleep(backoffDelayMs(this.retryDelayMs, attempt));
           continue;
         }
         if (response.ok) return true;
@@ -156,6 +167,7 @@ export class NotificationSender {
             `change=${context.change}, round=${context.round}, state=${context.state}, ` +
             `attempt=${attempt}/${this.maxAttempts}, status=${response.status})`,
         );
+        if (!isRetryableStatus(response.status)) return false;
       } catch (error) {
         this.logger(
           `Owner notification failed (kind=${this.config.kind}, project=${context.project}, ` +
@@ -163,7 +175,7 @@ export class NotificationSender {
             `attempt=${attempt}/${this.maxAttempts}, reason=${safeErrorLabel(error)})`,
         );
       }
-      if (attempt < this.maxAttempts) await this.sleep(this.retryDelayMs);
+      if (attempt < this.maxAttempts) await this.sleep(backoffDelayMs(this.retryDelayMs, attempt));
     }
     return false;
   }

@@ -33,6 +33,16 @@ export function consentQuestion(clientName: string, role: string): string {
   return `Cho ${clientName} kết nối với vai trò ${roleView(role).label}?`;
 }
 
+export function isSafeLoginRedirect(url: string): boolean {
+  return /^\/connect\/consent\?req_id=[A-Za-z0-9_-]+$/.test(url);
+}
+
+export function isSafeConsentRedirect(url: string): boolean {
+  if (!URL.canParse(url)) return false;
+  const parsed = new URL(url);
+  return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+}
+
 interface ApiErrorShape {
   error?: string;
   retryAfterMinutes?: number;

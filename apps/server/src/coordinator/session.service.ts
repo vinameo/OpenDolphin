@@ -208,12 +208,14 @@ export class SessionService {
     return new Date(now.getTime() + this.leaseMs);
   }
 
-  /** Renews every lease this agent still actively holds. Expired leases are not revived. */
-  async renewLeasesForAgent(agentId: string): Promise<void> {
+  /** Renews every lease this agent still actively holds in its current project. Expired leases are not revived. */
+  async renewLeasesForAgent(agentId: string, projectId?: string | null): Promise<void> {
+    if (projectId === null) return;
     const now = new Date();
     const held = await this.prisma.changeSession.findMany({
       where: {
         holderId: agentId,
+        ...(projectId !== undefined ? { projectId } : {}),
         state: { in: HOLDING_STATES },
         leaseExpiresAt: { gt: now },
       },
@@ -226,6 +228,7 @@ export class SessionService {
         if (!current) break;
         if (
           current.holderId !== agentId ||
+          (projectId !== undefined && current.projectId !== projectId) ||
           !isHoldingState(current.state) ||
           leaseExpired(current, currentNow)
         ) {
@@ -237,6 +240,21 @@ export class SessionService {
         });
         if (count === 1) break;
       }
+    }
+  }
+
+  /** Releases every active lease held by this agent in `projectId` (used when switching projects). */
+  async releaseAllForAgentInProject(agentId: string, projectId: string): Promise<void> {
+    const held = await this.prisma.changeSession.findMany({
+      where: {
+        projectId,
+        holderId: agentId,
+        state: { in: HOLDING_STATES },
+      },
+      select: { id: true },
+    });
+    for (const { id } of held) {
+      await this.release(id, agentId, 'Agent registered on another project');
     }
   }
 
@@ -521,13 +539,19 @@ export class SessionService {
       if (history) {
         const session = await this.prisma.changeSession.findFirst({
           where: { ...scoped, changeName },
-          include: { holder: true, events: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] } },
+          include: {
+            holder: true,
+            events: {
+              orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+              take: 500,
+            },
+          },
           orderBy: { id: 'asc' },
         });
         if (!session) return { session: null };
         return {
           session: serializeSession(session),
-          history: session.events.map(serializeEvent),
+          history: [...session.events].reverse().map(serializeEvent),
         };
       }
       const session = await this.prisma.changeSession.findFirst({
@@ -542,13 +566,19 @@ export class SessionService {
     if (history) {
       const sessions = await this.prisma.changeSession.findMany({
         where: { ...scoped, state: { notIn: ['DONE', 'DROPPED'] } },
-        include: { holder: true, events: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] } },
+        include: {
+          holder: true,
+          events: {
+            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+            take: 500,
+          },
+        },
         orderBy: [{ readyAt: 'asc' }, { id: 'asc' }],
       });
       return {
         sessions: sessions.map((session) => ({
           ...serializeSession(session),
-          history: session.events.map(serializeEvent),
+          history: [...session.events].reverse().map(serializeEvent),
         })),
       };
     }

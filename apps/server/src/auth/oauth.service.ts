@@ -26,21 +26,28 @@ import { TokenService } from './token.service.js';
 const SIGN_IN_TTL_MS = 10 * 60 * 1000;
 const CODE_TTL_MS = 5 * 60 * 1000;
 const COOKIE_MAX_AGE_SECONDS = 15 * 60;
-const CLEANUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const CLEANUP_INTERVAL_MS = 30 * 60 * 1000;
+const ORPHAN_CLIENT_TTL_MS = 24 * 60 * 60 * 1000;
+const REGISTER_IP_LIMIT = 30;
+const AUTHORIZE_IP_LIMIT = 60;
+
+const NO_CONTROL_CHARS = /^[^\u0000-\u001f\u007f]*$/;
+const USERNAME_PATTERN = /^[^\s\u0000-\u001f\u007f]{1,100}$/;
+const PKCE_CHALLENGE_PATTERN = /^[A-Za-z0-9_-]{43,128}$/;
 
 const registerSchema = z.object({
-  client_name: z.string().trim().optional(),
-  redirect_uris: z.array(z.string().min(1)).min(1).max(10),
+  client_name: z.string().trim().max(100).regex(NO_CONTROL_CHARS).optional(),
+  redirect_uris: z.array(z.string().min(1).max(500)).min(1).max(10),
 });
 
 const loginSchema = z.object({
-  reqId: z.string().min(1),
-  username: z.string().min(1),
-  password: z.string().min(1),
+  reqId: z.string().trim().min(1).max(64),
+  username: z.string().trim().regex(USERNAME_PATTERN),
+  password: z.string().min(1).max(256),
 });
 
 const consentSchema = z.object({
-  reqId: z.string().min(1),
+  reqId: z.string().trim().min(1).max(64),
   allow: z.boolean(),
 });
 
@@ -51,11 +58,14 @@ export interface LoginResult {
 
 export interface ConsentResult {
   redirectUrl: string;
+  clearCookie: string;
 }
 
 export interface RequestInfo {
   clientName: string;
   redirectHost: string;
+  redirectOrigin: string;
+  isLoopbackRedirect: boolean;
   role: AgentRole;
   expiresAt: string;
 }
@@ -72,6 +82,16 @@ function hashesMatch(value: string, expectedHash: string): boolean {
 
 function loginCookieName(reqId: string): string {
   return `dolphin_login_${reqId}`;
+}
+
+function headerValue(
+  headers: Record<string, string | string[] | undefined>,
+  name: string,
+): string | undefined {
+  const raw = headers[name.toLowerCase()];
+  if (typeof raw === 'string') return raw;
+  if (Array.isArray(raw)) return raw[0];
+  return undefined;
 }
 
 function parseCookies(header: string | undefined): Record<string, string> {
@@ -94,6 +114,19 @@ function parseCookies(header: string | undefined): Record<string, string> {
 
 function oauthError(status: number, error: string, description?: string): HttpException {
   return new HttpException({ error, ...(description ? { error_description: description } : {}) }, status);
+}
+
+function rateLimitedError(retryAfterSeconds: number, description: string): HttpException {
+  const retryAfterMinutes = Math.max(1, Math.ceil(retryAfterSeconds / 60));
+  return new HttpException(
+    {
+      error: 'rate_limited',
+      error_description: description,
+      retryAfterSeconds,
+      retryAfterMinutes,
+    },
+    429,
+  );
 }
 
 function requestExpired(): HttpException {
@@ -135,7 +168,10 @@ export class OAuthService implements OnModuleInit, OnModuleDestroy {
 
   async onModuleInit(): Promise<void> {
     await this.dummyHash;
-    this.cleanupTimer = setInterval(() => { void this.deleteExpired(); }, CLEANUP_INTERVAL_MS);
+    this.cleanupTimer = setInterval(() => {
+      this.throttle.pruneExpired();
+      void this.deleteExpired();
+    }, CLEANUP_INTERVAL_MS);
     this.cleanupTimer.unref();
   }
 
@@ -143,12 +179,44 @@ export class OAuthService implements OnModuleInit, OnModuleDestroy {
     if (this.cleanupTimer) clearInterval(this.cleanupTimer);
   }
 
+  /**
+   * Blocks cross-site browser requests (drive-by POSTs to localhost:8787) while allowing
+   * same-origin SPA calls and native OAuth/MCP clients that send neither Origin nor Sec-Fetch-Site.
+   */
+  assertAllowedPostOrigin(headers: Record<string, string | string[] | undefined>): void {
+    const fetchSite = headerValue(headers, 'sec-fetch-site')?.trim().toLowerCase();
+    if (fetchSite === 'cross-site') {
+      throw oauthError(403, 'invalid_request', 'Cross-origin request is not allowed');
+    }
+    const origin = headerValue(headers, 'origin')?.trim();
+    if (origin !== undefined && origin !== '' && origin !== this.env.PUBLIC_BASE_URL) {
+      throw oauthError(403, 'invalid_request', 'Cross-origin request is not allowed');
+    }
+  }
+
+  /** Requires application/json and enforces same-origin browser checks on JSON POST routes. */
+  assertJsonPost(headers: Record<string, string | string[] | undefined>): void {
+    this.assertAllowedPostOrigin(headers);
+    const contentType = headerValue(headers, 'content-type')?.trim() ?? '';
+    if (!/^application\/json\b/i.test(contentType)) {
+      throw oauthError(415, 'invalid_request', 'Content-Type must be application/json');
+    }
+  }
+
   async deleteExpired(): Promise<void> {
     try {
       const now = new Date();
+      const orphanCutoff = new Date(now.getTime() - ORPHAN_CLIENT_TTL_MS);
       await this.prisma.$transaction([
         this.prisma.oAuthRequest.deleteMany({ where: { expiresAt: { lt: now } } }),
         this.prisma.refreshToken.deleteMany({ where: { expiresAt: { lt: now } } }),
+        this.prisma.oAuthClient.deleteMany({
+          where: {
+            createdAt: { lt: orphanCutoff },
+            grants: { none: {} },
+            requests: { none: {} },
+          },
+        }),
       ]);
     } catch (error) {
       this.logger.error(
@@ -175,10 +243,23 @@ export class OAuthService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  async registerClient(body: unknown) {
+  async registerClient(body: unknown, ip?: string) {
+    const rate = this.throttle.acquireAttempt(
+      [`register:${ip ?? 'unknown'}`],
+      Date.now(),
+      REGISTER_IP_LIMIT,
+    );
+    if (!rate.allowed) {
+      throw rateLimitedError(rate.retryAfterSeconds, 'Too many client registration requests');
+    }
+
     const parsed = registerSchema.safeParse(body);
     if (!parsed.success) {
-      throw oauthError(400, 'invalid_request', 'redirect_uris must be a non-empty array of URLs');
+      throw oauthError(
+        400,
+        'invalid_request',
+        'redirect_uris must be a non-empty array of valid URLs and client_name must be at most 100 characters',
+      );
     }
     const redirectUris = parsed.data.redirect_uris;
     if (!redirectUris.every((uri) => isAllowedRedirectUri(uri, this.env.OAUTH_ALLOWED_REDIRECTS))) {
@@ -198,9 +279,20 @@ export class OAuthService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  async authorize(query: Record<string, unknown>): Promise<string> {
+  async authorize(query: Record<string, unknown>, ip?: string): Promise<string> {
+    const rate = this.throttle.acquireAttempt(
+      [`authorize:${ip ?? 'unknown'}`],
+      Date.now(),
+      AUTHORIZE_IP_LIMIT,
+    );
+    if (!rate.allowed) {
+      throw rateLimitedError(rate.retryAfterSeconds, 'Too many authorization requests');
+    }
+
     const clientId = queryString(query, 'client_id');
-    if (!clientId) throw oauthError(400, 'invalid_request', 'client_id is required');
+    if (!clientId || clientId.length > 64) {
+      throw oauthError(400, 'invalid_request', 'client_id is required');
+    }
     const client = await this.prisma.oAuthClient.findUnique({ where: { id: clientId } });
     if (!client) throw oauthError(400, 'invalid_request', 'Unknown client_id');
 
@@ -208,11 +300,14 @@ export class OAuthService implements OnModuleInit, OnModuleDestroy {
       ? client.redirectUris.filter((uri): uri is string => typeof uri === 'string')
       : [];
     const redirectUri = queryString(query, 'redirect_uri');
-    if (!redirectUri || !registered.includes(redirectUri)) {
+    if (!redirectUri || redirectUri.length > 500 || !registered.includes(redirectUri)) {
       throw oauthError(400, 'invalid_request', 'redirect_uri does not match a registered value');
     }
 
     const state = queryString(query, 'state');
+    if (state !== undefined && state.length > 500) {
+      return this.errorRedirect(redirectUri, undefined, 'invalid_request', 'state is too long');
+    }
     const responseType = queryString(query, 'response_type');
     if (responseType === undefined) {
       return this.errorRedirect(redirectUri, state, 'invalid_request', 'response_type is required');
@@ -223,7 +318,11 @@ export class OAuthService implements OnModuleInit, OnModuleDestroy {
 
     const codeChallenge = queryString(query, 'code_challenge');
     const codeChallengeMethod = queryString(query, 'code_challenge_method');
-    if (!codeChallenge || codeChallengeMethod !== 'S256') {
+    if (
+      !codeChallenge ||
+      codeChallengeMethod !== 'S256' ||
+      !PKCE_CHALLENGE_PATTERN.test(codeChallenge)
+    ) {
       return this.errorRedirect(redirectUri, state, 'invalid_request', 'PKCE with S256 is required');
     }
 
@@ -260,16 +359,7 @@ export class OAuthService implements OnModuleInit, OnModuleDestroy {
 
     const attempt = this.throttle.acquireAttempt(keys);
     if (!attempt.allowed) {
-      const retryAfterMinutes = Math.max(1, Math.ceil(attempt.retryAfterSeconds / 60));
-      throw new HttpException(
-        {
-          error: 'rate_limited',
-          error_description: 'Too many failed sign-in attempts',
-          retryAfterSeconds: attempt.retryAfterSeconds,
-          retryAfterMinutes,
-        },
-        429,
-      );
+      throw rateLimitedError(attempt.retryAfterSeconds, 'Too many failed sign-in attempts');
     }
     const attemptAt = attempt.attemptAt;
 
@@ -311,15 +401,14 @@ export class OAuthService implements OnModuleInit, OnModuleDestroy {
     }
     this.throttle.releaseAttempt(keys, attemptAt);
 
-    const secure = this.env.PUBLIC_BASE_URL.startsWith('https://') ? '; Secure' : '';
-    const setCookie = `${loginCookieName(reqId)}=${cookieToken}; Path=/oauth; HttpOnly; SameSite=Lax; Max-Age=${COOKIE_MAX_AGE_SECONDS}${secure}`;
     return {
       redirectUrl: `/connect/consent?req_id=${encodeURIComponent(reqId)}`,
-      setCookie,
+      setCookie: this.buildLoginCookie(reqId, cookieToken, COOKIE_MAX_AGE_SECONDS),
     };
   }
 
   async getRequest(reqId: string): Promise<RequestInfo> {
+    if (!reqId || reqId.length > 64) throw requestExpired();
     const request = await this.prisma.oAuthRequest.findUnique({
       where: { id: reqId },
       include: { client: true },
@@ -327,9 +416,16 @@ export class OAuthService implements OnModuleInit, OnModuleDestroy {
     if (!request || request.expiresAt.getTime() <= Date.now() || request.codeHash !== null) {
       throw requestExpired();
     }
+    const parsedUrl = new URL(request.redirectUri);
+    const isLoopbackRedirect =
+      parsedUrl.protocol === 'http:' &&
+      (parsedUrl.hostname === 'localhost' || parsedUrl.hostname === '127.0.0.1') &&
+      !this.env.OAUTH_ALLOWED_REDIRECTS.includes(request.redirectUri);
     return {
       clientName: request.client.name,
-      redirectHost: new URL(request.redirectUri).host,
+      redirectHost: parsedUrl.host,
+      redirectOrigin: parsedUrl.origin,
+      isLoopbackRedirect,
       role: request.role,
       expiresAt: request.expiresAt.toISOString(),
     };
@@ -360,6 +456,7 @@ export class OAuthService implements OnModuleInit, OnModuleDestroy {
 
     const base = this.env.PUBLIC_BASE_URL;
     const state = request.state ?? undefined;
+    const clearCookie = this.buildLoginCookie(reqId, '', 0);
     if (!allow) {
       const { count } = await this.prisma.oAuthRequest.deleteMany({
         where: { id: reqId, codeHash: null },
@@ -373,6 +470,7 @@ export class OAuthService implements OnModuleInit, OnModuleDestroy {
           state,
           iss: base,
         }),
+        clearCookie,
       };
     }
 
@@ -393,6 +491,7 @@ export class OAuthService implements OnModuleInit, OnModuleDestroy {
     }
     return {
       redirectUrl: this.buildRedirect(request.redirectUri, { code, state, iss: base }),
+      clearCookie,
     };
   }
 
@@ -409,16 +508,30 @@ export class OAuthService implements OnModuleInit, OnModuleDestroy {
 
   async revoke(body: unknown): Promise<void> {
     const token = bodyString(body, 'token');
-    if (!token) throw oauthError(400, 'invalid_request', 'token is required');
+    if (!token || token.length > 4096) throw oauthError(400, 'invalid_request', 'token is required');
+    const clientId = bodyString(body, 'client_id');
 
     let grantId: string | null = null;
     const refresh = await this.prisma.refreshToken.findUnique({
       where: { hash: sha256(token) },
+      include: { grant: { select: { clientId: true } } },
     });
     if (refresh) {
+      if (clientId !== undefined && refresh.grant.clientId !== clientId) {
+        throw oauthError(400, 'invalid_client', 'Token does not belong to client_id');
+      }
       grantId = refresh.grantId;
     } else {
       grantId = await this.tokens.grantIdFromAccessToken(token);
+      if (grantId && clientId !== undefined) {
+        const grant = await this.prisma.oAuthGrant.findUnique({
+          where: { id: grantId },
+          select: { clientId: true },
+        });
+        if (grant && grant.clientId !== clientId) {
+          throw oauthError(400, 'invalid_client', 'Token does not belong to client_id');
+        }
+      }
     }
     if (!grantId) return;
 
@@ -426,6 +539,11 @@ export class OAuthService implements OnModuleInit, OnModuleDestroy {
       where: { id: grantId, revokedAt: null },
       data: { revokedAt: new Date() },
     });
+  }
+
+  private buildLoginCookie(reqId: string, token: string, maxAgeSeconds: number): string {
+    const secure = this.env.PUBLIC_BASE_URL.startsWith('https://') ? '; Secure' : '';
+    return `${loginCookieName(reqId)}=${token}; Path=/oauth; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}${secure}`;
   }
 
   private async exchangeAuthorizationCode(body: unknown) {
@@ -439,6 +557,9 @@ export class OAuthService implements OnModuleInit, OnModuleDestroy {
         'invalid_request',
         'code, client_id, redirect_uri and code_verifier are required',
       );
+    }
+    if (code.length > 256 || clientId.length > 64 || redirectUri.length > 500 || codeVerifier.length > 256) {
+      throw invalidGrant('Invalid or expired authorization code');
     }
 
     let request: ClaimableCodeRequest;
@@ -468,8 +589,9 @@ export class OAuthService implements OnModuleInit, OnModuleDestroy {
 
   private async refreshTokenGrant(body: unknown) {
     const refreshToken = bodyString(body, 'refresh_token');
-    if (!refreshToken) throw invalidGrant('A refresh token is required');
+    if (!refreshToken || refreshToken.length > 256) throw invalidGrant('A refresh token is required');
     const clientId = bodyString(body, 'client_id');
+    if (!clientId || clientId.length > 64) throw invalidGrant('client_id is required');
     const now = new Date();
     const result = await redeemRefreshToken(this.prisma, refreshToken, clientId, now);
     if (!result.ok) throw invalidGrant(result.description);
