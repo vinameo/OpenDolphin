@@ -43,6 +43,7 @@ enum ChangeEvent {
   RESUMED
   DROPPED
   SYNCED_FROM_GIT
+  PROGRESS_NOTE
 }
 
 model User {
@@ -164,6 +165,8 @@ model ChangeSession {
   expectedSha        String
   reportFile         String?
   summary            String?
+  progressNote       String? // latest intra-round note from dolphin_heartbeat
+  progressUpdatedAt  DateTime?
   consecutiveRejects Int            @default(0)
   resumeState        ChangeState? // where BLOCKED goes back to
   blockReason        String?

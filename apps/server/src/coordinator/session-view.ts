@@ -17,6 +17,8 @@ export function serializeSession(session: SessionWithHolder) {
     expectedSha: session.expectedSha,
     reportFile: session.reportFile,
     summary: session.summary === null ? null : untrustedText(session.summary),
+    progressNote: session.progressNote === null ? null : untrustedText(session.progressNote),
+    progressUpdatedAt: session.progressUpdatedAt ? session.progressUpdatedAt.toISOString() : null,
     consecutiveRejects: session.consecutiveRejects,
     resumeState: session.resumeState,
     blockReason: session.blockReason === null ? null : untrustedText(session.blockReason),

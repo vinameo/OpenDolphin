@@ -4,6 +4,7 @@ import type { CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { ENV, type Env } from '../../config/env.js';
 import { CHANGE_NAME_PATTERN, gitStateSchema } from '../../coordinator/git-state.js';
+import { validateProgressNote } from '../../coordinator/heartbeat.js';
 import { SessionService, type AcquireOutcome } from '../../coordinator/session.service.js';
 import { serializeSession, untrustedText } from '../../coordinator/session-view.js';
 import { findTurn, toTurnResponse } from '../../coordinator/turn.js';
@@ -51,7 +52,7 @@ const acquireSchema = z.object({
 const heartbeatSchema = z.object({
   agentId: agentIdSchema,
   changeName: changeNameSchema,
-  note: z.string().max(1000).optional(),
+  note: z.string().optional(),
 });
 
 const controlSchema = z.object({
@@ -283,12 +284,19 @@ export class CommonToolsService {
     input: z.infer<typeof heartbeatSchema>,
     ctx: McpContext,
   ): Promise<Record<string, unknown> | CallToolResult> {
+    const validNote = validateProgressNote(input.note);
+    if (!validNote.ok) {
+      return toolError('INVALID_ARGUMENT', validNote.message);
+    }
     const grantId = grantIdFromContext(ctx);
     const lookup = await this.agentContext.requireAgent(input.agentId, grantId);
     if (!lookup.ok) return lookup.error;
 
-    const outcome = await this.sessions.heartbeat(lookup.agent, input.changeName);
+    const outcome = await this.sessions.heartbeat(lookup.agent, input.changeName, input.note);
     if (!outcome.ok) {
+      if (outcome.code === 'INVALID_ARGUMENT') {
+        return toolError('INVALID_ARGUMENT', outcome.message);
+      }
       return toolError('LEASE_LOST', 'This agent no longer holds the change');
     }
     return { leaseExpiresAt: outcome.leaseExpiresAt.toISOString() };

@@ -221,6 +221,8 @@ export async function handoffChange(
             reportFile: reportFileValue(input.reportFile),
             summary: input.summary,
             consecutiveRejects,
+            progressNote: null,
+            progressUpdatedAt: null,
             holderId: null,
             leaseExpiresAt: null,
             version: { increment: 1 },

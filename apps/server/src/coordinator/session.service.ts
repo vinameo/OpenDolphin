@@ -16,6 +16,7 @@ import {
   type ControlOutcome,
 } from './control.js';
 import { ChangeEventBus, type ChangeChanged } from './change-event-bus.js';
+import { heartbeatChangeSession, type HeartbeatOutcome } from './heartbeat.js';
 import type { GitState } from './git-state.js';
 import { stateFromGitEvent } from './git-state.js';
 import {
@@ -94,10 +95,7 @@ export function isUnfinishedState(state: ChangeState): boolean {
 }
 
 export type { AcquireOutcome, HandoffOutcome, NextTurn };
-export type HeartbeatOutcome =
-  | { ok: true; leaseExpiresAt: Date }
-  | { ok: false; code: 'LEASE_LOST' };
-
+export type { HeartbeatOutcome } from './heartbeat.js';
 export type ReleaseOutcome =
   | { ok: true; session: ChangeSession }
   | { ok: false; code: 'LEASE_LOST' | 'INVALID_TRANSITION'; currentState?: ChangeState };
@@ -138,6 +136,8 @@ export async function releaseChangeSession(
           state: targetState,
           holderId: null,
           leaseExpiresAt: null,
+          progressNote: null,
+          progressUpdatedAt: null,
           readyAt: now,
           version: { increment: 1 },
         },
@@ -172,6 +172,8 @@ export async function releaseChangeSession(
           state: targetState,
           holderId: null,
           leaseExpiresAt: null,
+          progressNote: null,
+          progressUpdatedAt: null,
           readyAt: now,
           version: session.version + 1,
         },
@@ -268,31 +270,12 @@ export class SessionService {
     });
   }
 
-  async heartbeat(agent: AgentInstance, changeName: string): Promise<HeartbeatOutcome> {
-    if (agent.projectId === null) return { ok: false, code: 'LEASE_LOST' };
-    const projectId = agent.projectId;
-
-    for (let attempt = 0; attempt < 20; attempt++) {
-      const now = new Date();
-      const session = await this.prisma.changeSession.findUnique({
-        where: { projectId_changeName: { projectId, changeName } },
-      });
-      if (
-        !session ||
-        session.holderId !== agent.id ||
-        !isHoldingState(session.state) ||
-        leaseExpired(session, now)
-      ) {
-        return { ok: false, code: 'LEASE_LOST' };
-      }
-      const leaseExpiresAt = this.leaseFrom(now);
-      const { count } = await this.prisma.changeSession.updateMany({
-        where: { id: session.id, version: session.version },
-        data: { leaseExpiresAt, version: { increment: 1 } },
-      });
-      if (count === 1) return { ok: true, leaseExpiresAt };
-    }
-    throw new Error(`Could not renew lease for ${changeName} after 20 attempts`);
+  async heartbeat(
+    agent: AgentInstance,
+    changeName: string,
+    note?: string,
+  ): Promise<HeartbeatOutcome> {
+    return heartbeatChangeSession(this.prisma, agent, changeName, this.leaseMs, note);
   }
 
   async release(
@@ -472,7 +455,14 @@ export class SessionService {
                 : {}),
             }
           : {}),
-        ...(keepHolder ? {} : { holderId: null, leaseExpiresAt: null }),
+        ...(keepHolder
+          ? {}
+          : {
+              holderId: null,
+              leaseExpiresAt: null,
+              progressNote: null,
+              progressUpdatedAt: null,
+            }),
       };
 
       const applied = await this.prisma.$transaction(async (tx) => {

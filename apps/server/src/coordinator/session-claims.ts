@@ -117,12 +117,14 @@ async function acquireWorker(
     }
 
     const leaseExpiresAt = leaseFrom(now, leaseMs);
+    const clearProgress = stateChanged || session.holderId !== agent.id;
     const data: Prisma.ChangeSessionUncheckedUpdateManyInput = {
       state: targetState,
       holderId: agent.id,
       leaseExpiresAt,
       version: { increment: 1 },
       ...(stateChanged ? { readyAt: now } : {}),
+      ...(clearProgress ? { progressNote: null, progressUpdatedAt: null } : {}),
     };
     let applied: 'ok' | 'conflict' | 'held_other' = 'conflict';
     try {
@@ -180,6 +182,8 @@ async function acquireWorker(
           holderId: agent.id,
           leaseExpiresAt,
           readyAt: stateChanged ? now : session.readyAt,
+          progressNote: clearProgress ? null : session.progressNote,
+          progressUpdatedAt: clearProgress ? null : session.progressUpdatedAt,
           version,
         },
         leaseExpiresAt,
@@ -258,6 +262,7 @@ async function acquireReviewer(
 
     const targetState: ChangeState = 'REVIEWING';
     const leaseExpiresAt = leaseFrom(now, leaseMs);
+    const clearProgress = stateChanged || candidate.holderId !== agent.id;
     let applied: 'ok' | 'conflict' | 'held_other' = 'conflict';
     try {
       applied = await db.$transaction(async (tx) => {
@@ -270,6 +275,7 @@ async function acquireReviewer(
             leaseExpiresAt,
             version: { increment: 1 },
             ...(stateChanged ? { readyAt: now } : {}),
+            ...(clearProgress ? { progressNote: null, progressUpdatedAt: null } : {}),
           },
         });
         if (count !== 1) return 'conflict';
@@ -320,6 +326,8 @@ async function acquireReviewer(
           holderId: agent.id,
           leaseExpiresAt,
           readyAt: stateChanged ? now : candidate.readyAt,
+          progressNote: clearProgress ? null : candidate.progressNote,
+          progressUpdatedAt: clearProgress ? null : candidate.progressUpdatedAt,
           version,
         },
         leaseExpiresAt,
