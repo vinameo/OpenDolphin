@@ -6,7 +6,7 @@
 
 **Status:** ready-for-agent
 
-**Spec:** [08](../08-WORKFLOW-AND-SKILLS-INTEGRATION.md)
+**Spec:** [08](../08-KIT-INTEGRATION-AND-SKILLS.md)
 
 - [ ] `dolphin.py acquire` kiểm tra branch trên remote có `openspec/scripts/dolphin.py` và mục `[dolphin]` trong `openspec/workflow.toml` **trước khi** chuyển branch. Thiếu một trong hai thì thoát mã 2, checkout giữ nguyên.
 - [ ] Thông báo lỗi nói rõ thiếu gì và cách sửa: merge branch gốc (`cfg.base`) của remote vào branch của change, push, rồi chạy lại `acquire`.
