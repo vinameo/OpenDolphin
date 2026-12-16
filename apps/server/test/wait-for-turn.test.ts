@@ -458,9 +458,8 @@ describe('dolphin_wait', () => {
         {
           changeName: 'release-pr',
           setup: async () => createChange(conn.client, '/worker', 'release-pr', 'RELEASE_PR', 13),
-          status: 'WAIT',
+          status: 'TERMINAL',
           state: 'RELEASE_PR',
-          ownerAction: ownerActionFor('RELEASE_PR'),
         },
         {
           changeName: 'blocked',
@@ -515,6 +514,11 @@ describe('dolphin_wait', () => {
           expect(payload.checkAfterSec).toBeUndefined();
         }
       }
+
+      // Reopened by the owner before the release PR was merged: the Worker gets its turn again.
+      await createChange(conn.client, '/worker', 'release-pr', 'OWNER_FEEDBACK', 17);
+      const reopened = await callTool(conn.client, 'dolphin_wait', { agentId, changeName: 'release-pr' });
+      expect(reopened.payload).toMatchObject({ status: 'ACTION_REQUIRED', state: 'OWNER_FEEDBACK' });
 
       const missing = await callTool(conn.client, 'dolphin_wait', { agentId });
       expect(missing.result.isError).toBe(true);

@@ -878,7 +878,9 @@ def run_simulation(sim: Simulation) -> None:
             check(git_res["reportFile"] == f"openspec/changes/archive/2026-01-01-{change}/review.md",
                   "RELEASE_PR reportFile was wrong")
             check(mcp_res["state"] == "RELEASE_PR", "Server did not enter RELEASE_PR")
-            worker_wait_3.assert_alive("RELEASE_PR owner turn")
+            # The Worker is finished once the release PR is open; it does not wait for the owner's merge.
+            worker_terminal = worker_wait_3.collect(status="TERMINAL", state="RELEASE_PR", round=3)
+            check(worker_terminal["changeName"] == change, "Worker terminal wake had the wrong change")
 
             merge_into_main(reviewer_dir, branch, "Release merge")
             git_res, mcp_res = reviewer.handoff(change, "Released")
@@ -886,8 +888,6 @@ def run_simulation(sim: Simulation) -> None:
             check(mcp_res["state"] == "DONE", "Server did not enter DONE")
             check(mcp_res["nextTurn"] == "NONE", "DONE did not finish the change")
 
-            worker_terminal = worker_wait_3.collect(status="TERMINAL", state="DONE", round=3)
-            check(worker_terminal["changeName"] == change, "Worker terminal wake had the wrong change")
             reviewer_terminal = reviewer.wait_now(change)
             check(reviewer_terminal.get("status") == "TERMINAL",
                   "Reviewer did not get TERMINAL after DONE")

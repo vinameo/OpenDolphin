@@ -112,11 +112,13 @@ async function findWorkerTurn(
   if (isWorkerTurn(session, agent.id, now)) {
     return { status: 'ACTION_REQUIRED', ...withSession(session) };
   }
+  // Once the release PR is open the Worker is finished. If the owner reopens the change, they
+  // start the Worker again and it gets its turn from OWNER_FEEDBACK.
+  if (isTerminal(session.state) || session.state === 'RELEASE_PR') {
+    return { status: 'TERMINAL', ...withSession(session) };
+  }
   if (isOwnerNotifyState(session.state)) {
     return waitFor(session, now, undefined, ownerActionFor(session.state));
-  }
-  if (isTerminal(session.state)) {
-    return { status: 'TERMINAL', ...withSession(session) };
   }
   return waitFor(session, now);
 }

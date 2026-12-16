@@ -28,9 +28,9 @@ Tool trả lời **ngay**, không chặn, nên giới hạn 180 giây mỗi tool
 | `ACTION_REQUIRED` | Tới lượt mình | `dolphin_acquire` |
 | `WAIT` | Chưa tới lượt. Kèm `ticket`, `turnUrl`, `checkAfterSec` | Chạy `dolphin.py wait`, kết thúc lượt |
 | `OWNER_TURN` | Chỉ Reviewer: `APPROVED`, `IN_UAT`, `RELEASE_PR`, `BLOCKED` | Dừng, nói owner cần làm gì |
-| `TERMINAL` | `DONE`, `DROPPED` | Dừng |
+| `TERMINAL` | `DONE`, `DROPPED`. Riêng Worker: cả `RELEASE_PR` | Dừng |
 
-**Worker không nhận `OWNER_TURN`** mà nhận `WAIT`, kèm `ownerAction` để báo người dùng một dòng. Chờ không tốn token, nên Worker chờ được qua cả UAT và tự thức khi có `OWNER_FEEDBACK`. Reviewer phải dừng, vì owner trả lời ngay tại cửa sổ đó.
+**Worker không nhận `OWNER_TURN`** mà nhận `WAIT`, kèm `ownerAction` để báo người dùng một dòng. Chờ không tốn token, nên Worker chờ được qua cả UAT và tự thức khi có `OWNER_FEEDBACK`. Tới `RELEASE_PR` thì Worker xong việc và dừng, không chờ owner merge PR (ticket 23). Nếu owner mở lại change trước khi merge, chạy lại `dolphin-worker <name>`: Worker nhận `ACTION_REQUIRED` từ `OWNER_FEEDBACK`. Reviewer phải dừng, vì owner trả lời ngay tại cửa sổ đó.
 
 Tới lượt khi:
 
